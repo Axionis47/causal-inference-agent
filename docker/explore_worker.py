@@ -193,14 +193,36 @@ def main():
     threading.Thread(target=heartbeat, daemon=True).start()
     while True:
         for job in sorted(QUEUE.iterdir()):
-            if job.is_dir() and time.time() - job.stat().st_mtime > 900:
-                shutil.rmtree(job)
-                continue
-            if not job.is_dir() or not (job / "ready").exists() or (job / "result.json").exists():
-                continue
             try:
+                info = job.lstat()
+                if not stat.S_ISDIR(info.st_mode):
+                    continue
+                if time.time() - info.st_mtime > 900:
+                    shutil.rmtree(job)
+                    continue
+            except FileNotFoundError:
+                # The submitter atomically renames a staged request on publication.
+                continue
+            if not (job / "ready").exists() or (job / "result.json").exists():
+                continue
+            request_hash = None
+            try:
+                spec = json.loads((job / "request.json").read_text())
+                if spec.get("gated"):
+                    request_hash = spec["request_hash"]
+                    if spec["runtime_hash"] != runtime_hash or spec["expires_at"] < time.time():
+                        raise ValueError("The gated request is expired or has a different runtime identity.")
+                    if (job / "cancel").exists():
+                        raise RuntimeError("The gated request was revoked before application.")
+                    if not (job / "accepted.json").exists():
+                        write(job / "accepted.json", {"request_hash": request_hash, "runtime_hash": runtime_hash})
+                    if not (job / "release").exists():
+                        continue
                 if (job / "started").exists():
-                    raise RuntimeError("Worker restarted during execution; task was not replayed")
+                    if not spec.get("gated") or (job / "retried").exists():
+                        raise RuntimeError("Worker restarted during execution; task was not replayed")
+                    (job / "retried").touch()
+                    shutil.rmtree(job / "output", ignore_errors=True)
                 (job / "started").touch()
                 result = execute(job, runtime_hash)
             except Exception as exc:
@@ -212,6 +234,8 @@ def main():
                     else:
                         old.unlink(missing_ok=True)
             if job.exists():
+                if request_hash is not None:
+                    result["request_hash"] = request_hash
                 write(job / "result.json", result)
         time.sleep(0.1)
 

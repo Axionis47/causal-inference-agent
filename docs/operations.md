@@ -171,6 +171,8 @@ Changing a `.env` variable that Compose does not forward will not change that co
 | `DB_PASSWORD` | Required Compose database password | Database and internal DSNs |
 | `STORAGE_DIR` | `.runtime/files`; `/storage` in containers | API and worker |
 | `SANDBOX_QUEUE` | `.runtime/sandbox`; `/queue` in worker container | Worker adapter |
+| `EXPERIMENT_CODING_ENABLED` | Enabled by default in Compose | API and worker. Enables generated implementations and independent synthetic checks for accepted Experiment Policies. |
+| `EXPERIMENT_LIVE_ENABLED` | `false` | API and worker. Enables verified application and Chat publication for newly authorized Analysis Runs. Set it only with an enforcing sandbox and Coding enabled. |
 | `COOKIE_SECURE` | `false` locally | API |
 | `ALLOWED_ORIGINS` | Local development origins | Host API |
 | `APP_ORIGIN` | `http://127.0.0.1:8088` | Compose API origin configuration |
@@ -182,8 +184,8 @@ Changing a `.env` variable that Compose does not forward will not change that co
 | `CONTEXT_MAX_SOURCES` | 10 | Settings default |
 | `CONTEXT_MAX_CHARACTERS` | 100,000 | Settings default |
 | `VERTEX_PROJECT` | Required for model work | Worker |
-| `VERTEX_LOCATION` | `us-central1` | Worker |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Saved operation configuration and worker |
+| `VERTEX_LOCATION` | `us` | Worker |
+| `GEMINI_MODEL` | `gemini-3.8-flash`, with explicit reasoning for Experiment Analysis | Saved operation configuration and worker |
 | `MODEL_TIMEOUT_SECONDS` | 180 | Settings default |
 | `VERTEX_ADC_FILE` | Host path mounted read-only | Compose worker |
 | `GOOGLE_APPLICATION_CREDENTIALS` | ADC path for host; injected container path | Provider SDK |

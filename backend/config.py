@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,10 +19,15 @@ class Settings(BaseSettings):
     context_max_sources: int = 10
     context_max_characters: int = 100_000
     vertex_project: str = ""
-    vertex_location: str = "us-central1"
-    gemini_model: str = "gemini-2.5-flash"
+    vertex_location: str = "us"
+    gemini_model: str = "gemini-3.8-flash"
     langsmith_project: str = "causal-context"
     model_timeout_seconds: int = 180
+    experiment_design_enabled: bool = True
+    experiment_design_slice_seconds: PositiveInt = 90
+    experiment_design_token_ceiling: PositiveInt = 2_000_000
+    experiment_coding_enabled: bool = False
+    experiment_live_enabled: bool = False
     sandbox_queue: Path = Path(".runtime/sandbox")
 
 

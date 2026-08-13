@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { ErrorMessage, Loading } from "@/components/feedback";
 import { Composer } from "./composer";
 import { ArtifactCard } from "./artifact";
+import { VerifiedResults, type VerifiedResultLocator } from "./verified-results";
+export type { VerifiedResultLocator } from "./verified-results";
 import { BriefDetails } from "@/features/context/analysis-brief";
 
 const route = "/datasets/$datasetId/chat/$versionId" as const;
@@ -33,6 +35,7 @@ type Props = {
   conversation?: string;
   revision?: string;
   analysis?: string;
+  result?: VerifiedResultLocator;
   view: "chat" | "analysis";
   renderSidePanel: (state: ConversationPanelState) => ReactNode;
 };
@@ -43,6 +46,7 @@ export function ChatWorkspace({
   conversation,
   revision,
   analysis,
+  result,
   view,
   renderSidePanel,
 }: Props) {
@@ -178,6 +182,7 @@ export function ChatWorkspace({
             datasetId={datasetId}
             versionId={versionId}
             analysis={analysis}
+            result={result}
             view={view}
             renderSidePanel={renderSidePanel}
           />
@@ -260,6 +265,7 @@ function Conversation({
   datasetId,
   versionId,
   analysis,
+  result,
   view,
   renderSidePanel,
 }: {
@@ -267,6 +273,7 @@ function Conversation({
   datasetId: string;
   versionId: string;
   analysis?: string;
+  result?: VerifiedResultLocator;
   view: "chat" | "analysis";
   renderSidePanel: (state: ConversationPanelState) => ReactNode;
 }) {
@@ -386,6 +393,14 @@ function Conversation({
             revision. Start a new chat to use the newer context.
           </p>
         )}
+        {view === "chat" ? (
+          <VerifiedResults
+            datasetId={datasetId}
+            versionId={versionId}
+            conversation={id}
+            selected={result}
+          />
+        ) : null}
         <div
           className="chat-transcript"
           ref={transcript}

@@ -27,13 +27,15 @@ export function Shell() {
     { enabled: !!datasetId },
   );
   const [datasetsOpen, setDatasetsOpen] = useState(false);
-  const surface = pathname.includes("/context/")
-    ? "Context"
-    : pathname.includes("/chat/")
-      ? search.view === "analysis" || (!search.view && search.analysis)
-        ? "Analysis"
-        : "Chat"
-      : "Preview";
+  const surface = pathname.includes("/analysis-runs/")
+    ? "Analysis Runs"
+    : pathname.includes("/context/")
+      ? "Context"
+      : pathname.includes("/chat/")
+        ? search.view === "analysis" || (!search.view && search.analysis)
+          ? "Analysis"
+          : "Chat"
+        : "Preview";
   const navigate = useNavigate();
   const logout = api.useMutation("post", "/api/auth/logout", {
     onSuccess: async () => {

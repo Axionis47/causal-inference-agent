@@ -29,7 +29,7 @@ Use the typed client or a conventional HTTP client that computes that header.
 JSON requests use `application/json`.
 Dataset and source uploads use `multipart/form-data`.
 File downloads return bytes with a filename disposition.
-Analysis events use `text/event-stream`.
+Legacy analysis events use `text/event-stream`. The new Analysis Run journal returns JSON.
 
 | Rule | Contract |
 | --- | --- |
@@ -38,6 +38,7 @@ Analysis events use `text/event-stream`.
 | Context writes | Supply the expected parent revision |
 | Chat sends | Supply the expected turn number |
 | Analysis launch | Supply the expected context revision and readiness fingerprint |
+| Start Analysis | Supply the server-issued applied-selection fingerprint and a submission UUID |
 | Approval | Supply the exact snapshot and current program hashes |
 | Background response | HTTP 202 confirms submission, not scientific acceptance |
 
@@ -77,6 +78,18 @@ Successful status codes do not replace the operation's returned lifecycle status
 | `POST` | `/api/conversations/{conversation_id}/turns/{turn_id}/retry` | `none` | 202 |
 | `POST` | `/api/conversations/{conversation_id}/turns/{turn_id}/apply-context` | `none` | 200 |
 | `GET` | `/api/conversations/{conversation_id}/artifacts/{artifact_id}/files/{filename}` | `none` | 200 |
+| `GET` | `/api/analysis-runs` | `none` | 200 |
+| `POST` | `/api/analysis-runs` | `StartInput` | 201 |
+| `GET` | `/api/analysis-runs/{run_id}` | `none` | 200 |
+| `GET` | `/api/analysis-runs/{run_id}/events` | `none` | 200 |
+| `GET` | `/api/analysis-runs/{run_id}/evidence` | `none` | 200 |
+| `GET` | `/api/analysis-runs/{run_id}/design` | `none` | 200 |
+| `GET` | `/api/analysis-runs/{run_id}/design/policies/{revision}` | `none` | 200 |
+| `GET` | `/api/analysis-runs/{run_id}/coding` | `none` | 200 |
+| `GET` | `/api/analysis-runs/{run_id}/execution` | `none` | 200 |
+| `POST` | `/api/analysis-runs/{run_id}/execution/revoke` | `none` | 200 |
+| `GET` | `/api/conversations/{conversation_id}/analysis-results` | `none` | 200 |
+| `GET` | `/api/conversations/{conversation_id}/analysis-runs/{run_id}/artifacts/{artifact_id}/{version}` | `none` | 200 |
 | `GET` | `/api/conversations/{conversation_id}/analysis-readiness` | `none` | 200 |
 | `GET` | `/api/conversations/{conversation_id}/analyses` | `none` | 200 |
 | `POST` | `/api/conversations/{conversation_id}/analyses` | `PrepareAnalysis` | 202 |
@@ -101,6 +114,7 @@ Successful status codes do not replace the operation's returned lifecycle status
 | `SendTurn` | Submission identity, expected turn, text, mode, selected prior artifacts |
 | `PrepareInput` | Selected context sources and expected base revision |
 | `SaveInput` | Submission identity, expected revision, edits, optional brief |
+| `StartInput` | Conversation identity, submission identity, and expected applied-selection fingerprint |
 | `PrepareAnalysis` | Submission identity, expected context revision, readiness fingerprint |
 | `ApproveAnalysis` | Exact `snapshot_hash` and `program_hash` |
 | `RejectAnalysis` | The same exact hashes and a review reason. Rejection stops the run; a program correction returns to computation with unchanged accepted study/design and spent allowances. Fresh approval is required. |
@@ -110,6 +124,12 @@ A separate request field cannot replace the brief silently.
 Readiness is read-only and computed in the backend.
 
 ## Query and read behavior
+
+[Start Analysis and frozen evidence](analysis-run-evidence.md) describes the Run-scoped inventory, exact evidence, and journal available under `/api/analysis-runs`.
+
+[Experiment Policy handoff](experiment-design-handoff.md) describes the Design status, exact saved policy revision, and historical reads under the same owner-scoped Run. The internal Coding read supplies the current accepted policy and fixed library pins. The public Coding view returns the current progress state, policy identity when sealed, and any saved typed candidate, independent synthetic receipt, or blocker for that revision.
+
+[Trusted execution and verified Chat results](experiment-live-results.md) describes the opted-in execution view and exact-version read. The Chat list uses `offset` and returns up to 20 locators. An exact artifact read requires `kind=verified-experiment-result` and the published Run, artifact, and version within their original owned conversation.
 
 Dataset listing supports search and pagination.
 Page numbers start at one.

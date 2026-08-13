@@ -1,6 +1,10 @@
 import csv
 import io
+import math
+import re
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from typing import Literal
 
 from backend.config import settings
 
@@ -9,6 +13,33 @@ from backend.config import settings
 class CsvInfo:
     columns: list[str]
     rows: int
+
+
+CsvRepresentation = Literal["numeric_compatible", "number_or_text", "text_required"]
+_NUMBER = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def column_representations(content: bytes, columns: tuple[str, ...]) -> dict[str, CsvRepresentation]:
+    """Return physical representations from frozen bytes without exposing cells or summaries."""
+    rows = csv.reader(io.StringIO(content.decode("utf-8-sig"), newline=""), strict=True)
+    if tuple(next(rows, [])) != columns:
+        raise OSError("The frozen CSV header differs from its column roster.")
+    representations: dict[str, CsvRepresentation] = {}
+    for row in rows:
+        for name, value in zip(columns, row, strict=True):
+            if not value or representations.get(name) == "text_required":
+                continue
+            token = value.strip()
+            if not _NUMBER.fullmatch(token) or not math.isfinite(float(token)):
+                representations[name] = "text_required"
+            elif representations.get(name) != "number_or_text":
+                try:
+                    number = Decimal(token)
+                    integer = -(2**63) <= number < 2**63 and number == number.to_integral_value()
+                except InvalidOperation:
+                    integer = False
+                representations[name] = "numeric_compatible" if integer else "number_or_text"
+    return representations
 
 
 def inspect_csv(content: bytes, filename: str) -> CsvInfo:

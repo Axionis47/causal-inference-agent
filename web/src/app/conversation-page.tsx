@@ -1,6 +1,7 @@
 import {
   ChatWorkspace,
   type ConversationPanelState,
+  type VerifiedResultLocator,
 } from "@/features/chat/workspace";
 import { AnalysisPanel } from "@/features/analysis/panel";
 
@@ -14,6 +15,7 @@ export function ConversationPage(props: {
   conversation?: string;
   revision?: string;
   analysis?: string;
+  result?: VerifiedResultLocator;
   view?: "chat" | "analysis";
 }) {
   const view = props.view ?? (props.analysis ? "analysis" : "chat");

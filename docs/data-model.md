@@ -28,6 +28,18 @@ A complete backup requires the database and referenced files together.
 | `chat_turns` | Chat workflow | Ordered immutable request; processing state; immutable completed reply |
 | `chat_artifacts` | Chat | Immutable output manifest published with a completed reply |
 | `chat_context_selections` | Chat | Append-only selection created by an applied context proposal |
+| `experiment_runs` | Analysis Run | Immutable launch binding; unique owner, conversation, and submission |
+| `experiment_events` | Analysis Run | Immutable ordered event within a Run; the launch event commits with the Run |
+| `experiment_design_states` | Analysis Run | One versioned Design checkpoint per Run with reviewed scopes and decision state |
+| `experiment_policies` | Analysis Run | Immutable accepted scientific policy by Run and revision |
+| `experiment_readiness` | Analysis Run | Historical qualification assessments retained from the earlier handoff |
+| `experiment_coding` | Analysis Run | One synthetic Coding state per accepted policy revision, with the durable delivery identity |
+| `experiment_candidates` | Analysis Run | Immutable implementation attempts ordered within a Coding revision. Generated candidates bind private Python source, typed plan, driver, and library lock digests |
+| `experiment_verifications` | Analysis Run | One immutable independent synthetic receipt per verified candidate |
+| `experiment_live_intents` | Analysis Run | Durable execution attempt with an immutable grant and dispatch binding per verified candidate |
+| `experiment_live_revocations` | Analysis Run | Immutable Run-level revocation recorded before publication |
+| `experiment_live_completions` | Analysis Run | Immutable trusted completion per execution intent |
+| `experiment_artifacts` | Analysis Run | One published, immutable exact-version manifest per Run and live completion |
 | `analysis_runs` | Analysis | Frozen inputs; workflow state; immutable science and append-only receipts |
 | `analysis_events` | Analysis | Immutable run-local sequence, event key, summary, and detail |
 | `analysis_tasks` | Analysis coordinator | Immutable task input and scope; fenced execution ownership |
@@ -56,6 +68,18 @@ erDiagram
     conversations ||--o{ chat_turns : orders
     chat_turns ||--o| chat_artifacts : publishes
     conversations ||--o{ chat_context_selections : selects
+    conversations ||--o{ experiment_runs : starts
+    experiment_runs ||--o{ experiment_events : records
+    experiment_runs ||--o| experiment_design_states : checkpoints
+    experiment_runs ||--o{ experiment_policies : accepts
+    experiment_policies ||--o{ experiment_readiness : has historical assessments
+    experiment_policies ||--o| experiment_coding : queues
+    experiment_coding ||--o| experiment_candidates : produces
+    experiment_candidates ||--o| experiment_verifications : verifies
+    experiment_verifications ||--o| experiment_live_intents : admits
+    experiment_runs ||--o| experiment_live_revocations : revokes
+    experiment_live_intents ||--o| experiment_live_completions : completes
+    experiment_live_completions ||--o| experiment_artifacts : publishes
     conversations ||--o{ analysis_runs : requests
     analysis_runs ||--o{ analysis_events : records
     analysis_runs ||--o{ analysis_tasks : assigns
@@ -96,6 +120,13 @@ At analysis launch, the service stores these inputs:
 
 Runtime recovery verifies those inputs.
 It does not read the newest context as a substitute.
+
+The new [Analysis Run launch](analysis-run-evidence.md) pins the applied Context revision and dataset version, plus fingerprints for the Question, Context Pack, and column roster.
+It resolves the Question and evidence through the saved Context reference. The launch event and Run are written in one transaction.
+
+For a Design-authorized launch, that transaction also writes the initial Design checkpoint and durable queue entry. The checkpoint records scoped evidence, accepted decisions and the current policy pointer. The [Experiment Policy handoff](experiment-design-handoff.md) saves an immutable scientific policy revision. Policy acceptance updates the checkpoint, policy, and ordered event together. That exact current revision is available to Coding immediately. Earlier readiness rows remain stored as historical assessments.
+
+The policy JSON can store ordered typed parameters, anchored periods, exact inference, and the independent assessment of material choices. The verification receipt JSON binds the current verification profile and gate fingerprint. These fields require no schema migration. Readers preserve historical records and their stored fingerprints.
 
 ## Operation states
 
@@ -169,7 +200,7 @@ They cannot become independent scientific records.
 
 ## Migration ledger
 
-The implementation schema head is `ab2840d19000`. Use `alembic current` to inspect an installation's applied revision.
+The implementation schema head is `6bf5c4a36920`. Use `alembic current` to inspect an installation's applied revision.
 The bounded-agent correction adds a run model limit, agent ownership and parent links on analysis tasks, provisional drafts, submission counts, immutable accepted handoffs and their hashes. Attempt records retain native provider conversation content and idempotent tool receipts. Historical tasks keep their existing meanings and null agent fields. LangGraph stores execution position; accepted handoffs remain domain records.
 Analysis contract 19 adds typed JSON fields without a new SQL migration.
 Analysis contract 20 changes Treatments wire-field encoding only; accepted scientific records retain the contract-19 authority policy.
@@ -187,6 +218,11 @@ Contract versions and schema revisions are separate identities.
 | `d83190ab4100` | Scientific checkpoint and approval protections |
 | `f914c0a82000` | Durable tasks, attempt records, and shared budget counter |
 | `ab2840d19000` | Bounded agent sessions, native tool receipts, immutable handoffs, and cumulative allowances |
+| `7cf2b0193200` | New Analysis Run launch bindings and immutable Run events |
+| `e4db79016200` | Design checkpoints, immutable policy revisions, and separate readiness revisions |
+| `b3a1ef590200` | Durable synthetic Coding state, immutable candidates, and immutable verification receipts |
+| `c4d2ae590400` | Private execution grants, Run revocations, trusted completions, and published result manifests |
+| `6bf5c4a36920` | Ordered immutable implementation attempts for each accepted policy. Existing candidates enter as attempt one |
 
 The [Alembic revisions](../migrations/versions) define schema changes and their dependencies.
 Do not rewrite historical snapshots to fit the current contract.

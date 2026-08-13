@@ -23,6 +23,10 @@ Use the [operations guide](operations.md) to run the application locally.
 | [Context contract](context-slice.md) | Sources, keyed statements, review, revisions, and retrieval |
 | [Chat contract](chat-slice.md) | Turns, exploration, proposals, and artifact access |
 | [Analysis contract](analysis-slice.md) | Bounded agents, frozen inputs, handoffs, approval, and execution |
+| [Start Analysis and frozen evidence](analysis-run-evidence.md) | New Run bindings, bounded evidence, and Slice 1 edge cases |
+| [Statistical capability qualification](experiment-capability.md) | Exact cluster randomization, known answers, and Slice 2A edge cases |
+| [Experiment Policy handoff](experiment-design-handoff.md) | Accepted policies, typed Coding candidates, and independent synthetic verification |
+| [Trusted execution and verified Chat results](experiment-live-results.md) | Private execution authority, artifact publication, replay, and exact Chat reads |
 | [API reference](api-reference.md) | HTTP operations, errors, and event replay |
 
 ## Running and verifying

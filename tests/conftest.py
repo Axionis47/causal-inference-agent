@@ -37,8 +37,10 @@ def prevent_unmocked_agent_calls(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def isolated(tmp_path: Path) -> Iterator[None]:
+def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     settings.cache_clear()
+    monkeypatch.setattr(settings(), "experiment_coding_enabled", False)
+    monkeypatch.setattr(settings(), "experiment_live_enabled", False)
     with engine().begin() as db:
         db.execute(
             text("TRUNCATE auth_sessions, dataset_versions, datasets, users, procrastinate_jobs CASCADE")

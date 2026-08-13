@@ -379,3 +379,162 @@ class AnalysisTaskAttempt(Base):
     metrics: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ExperimentRun(Base):
+    __tablename__ = "experiment_runs"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "conversation_id", "submission_id", name="uq_experiment_submission"),
+        ForeignKeyConstraint(
+            ["context_revision_id", "version_id"],
+            ["context_revisions.id", "context_revisions.version_id"],
+            name="fk_experiment_context_version",
+        ),
+        CheckConstraint("column_count > 0", name="ck_experiment_column_count"),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    conversation_id: Mapped[UUID] = mapped_column(ForeignKey("conversations.id"), index=True)
+    version_id: Mapped[UUID] = mapped_column(ForeignKey("dataset_versions.id"))
+    context_revision_id: Mapped[UUID] = mapped_column(ForeignKey("context_revisions.id"))
+    submission_id: Mapped[UUID]
+    selection_sha256: Mapped[str] = mapped_column(String(64))
+    dataset_sha256: Mapped[str] = mapped_column(String(64))
+    context_sha256: Mapped[str] = mapped_column(String(64))
+    question_sha256: Mapped[str] = mapped_column(String(64))
+    column_roster_sha256: Mapped[str] = mapped_column(String(64))
+    column_count: Mapped[int]
+    selection_contract: Mapped[str] = mapped_column(String(32))
+    policy_contract: Mapped[str] = mapped_column(String(32))
+    capability_scope: Mapped[str] = mapped_column(String(32))
+    cursor_key: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+EXPERIMENT_EVENT_SUMMARY_LIMIT = 200
+
+
+class ExperimentEvent(Base):
+    __tablename__ = "experiment_events"
+    __table_args__ = (CheckConstraint("sequence > 0", name="ck_experiment_event_sequence"),)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("experiment_runs.id"), primary_key=True)
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    stage: Mapped[str] = mapped_column(String(32))
+    operation_id: Mapped[UUID]
+    context_revision_id: Mapped[UUID] = mapped_column(ForeignKey("context_revisions.id"))
+    summary: Mapped[str] = mapped_column(String(EXPERIMENT_EVENT_SUMMARY_LIMIT))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ExperimentDesignState(Base):
+    __tablename__ = "experiment_design_states"
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("experiment_runs.id"), primary_key=True)
+    version: Mapped[int]
+    checkpoint: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
+class ExperimentPolicy(Base):
+    __tablename__ = "experiment_policies"
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("experiment_runs.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64))
+    record: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
+class ExperimentReadiness(Base):
+    __tablename__ = "experiment_readiness"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["run_id", "policy_revision"],
+            ["experiment_policies.run_id", "experiment_policies.revision"],
+            name="fk_experiment_readiness_policy",
+        ),
+    )
+    run_id: Mapped[UUID] = mapped_column(primary_key=True)
+    policy_revision: Mapped[int] = mapped_column(primary_key=True)
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    record: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
+class ExperimentCoding(Base):
+    __tablename__ = "experiment_coding"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["run_id", "policy_revision"], ["experiment_policies.run_id", "experiment_policies.revision"],
+            name="fk_experiment_coding_policy",
+        ),
+        CheckConstraint(
+            "state IN ('queued', 'coding', 'verifying', 'verified', 'blocked')",
+            name="ck_experiment_coding_state",
+        ),
+    )
+    run_id: Mapped[UUID] = mapped_column(primary_key=True)
+    policy_revision: Mapped[int] = mapped_column(primary_key=True)
+    delivery_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    state: Mapped[str] = mapped_column(String(16))
+    blocker: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+
+
+class ExperimentCandidate(Base):
+    __tablename__ = "experiment_candidates"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["run_id", "policy_revision"], ["experiment_coding.run_id", "experiment_coding.policy_revision"],
+            name="fk_experiment_candidate_coding",
+        ),
+        UniqueConstraint("run_id", "policy_revision", "attempt", name="uq_experiment_candidate_attempt"),
+        CheckConstraint("attempt >= 1", name="ck_experiment_candidate_attempt"),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    run_id: Mapped[UUID]
+    policy_revision: Mapped[int]
+    attempt: Mapped[int] = mapped_column(server_default="1")
+    record: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
+class ExperimentVerification(Base):
+    __tablename__ = "experiment_verifications"
+    candidate_id: Mapped[UUID] = mapped_column(
+        ForeignKey("experiment_candidates.id"), primary_key=True,
+    )
+    record: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
+class ExperimentLiveIntent(Base):
+    __tablename__ = "experiment_live_intents"
+    __table_args__ = (CheckConstraint(
+        "state IN ('queued', 'admitted', 'accepted', 'completed', 'published', 'blocked')",
+        name="ck_experiment_live_state",
+    ),)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("experiment_runs.id"), index=True)
+    candidate_id: Mapped[UUID] = mapped_column(ForeignKey("experiment_verifications.candidate_id"), unique=True)
+    delivery_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    state: Mapped[str] = mapped_column(String(16))
+    grant: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    projection_sha256: Mapped[str | None] = mapped_column(String(64))
+    blocker: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+
+
+class ExperimentLiveRevocation(Base):
+    __tablename__ = "experiment_live_revocations"
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("experiment_runs.id"), primary_key=True)
+    revoked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ExperimentLiveCompletion(Base):
+    __tablename__ = "experiment_live_completions"
+    intent_id: Mapped[UUID] = mapped_column(ForeignKey("experiment_live_intents.id"), primary_key=True)
+    record: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
+class ExperimentArtifact(Base):
+    __tablename__ = "experiment_artifacts"
+    __table_args__ = (CheckConstraint("version = 1", name="ck_experiment_artifact_version"),)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("experiment_runs.id"), unique=True)
+    intent_id: Mapped[UUID] = mapped_column(ForeignKey("experiment_live_completions.intent_id"), unique=True)
+    version: Mapped[int]
+    sha256: Mapped[str] = mapped_column(String(64))
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

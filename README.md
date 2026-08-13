@@ -24,7 +24,7 @@ The aim is to give the agent enough context to work with, and give the user a pr
 
 Once analysis starts, the applied context is the agreed, frozen input. Agents can retrieve existing details from it, but cannot add sources or send the user back through context preparation during that run.
 
-Four bounded agents handle study understanding, analysis design, computation, and results explanation. They pass accepted findings downstream. Assumptions remain explicit, and numerical work runs as code. The user reviews and approves the exact program before target-effect execution.
+**Analysis** starts a Run on the frozen question, dataset, and reviewed Context Pack. Design seals a reviewed scientific policy. Coding generates Python against that policy and the pinned libraries. Independent synthetic checks run in the enforcing sandbox before an authorized Run can use the verified code. [Design and Coding contracts](docs/experiment-design-handoff.md)
 
 The application keeps the inputs, approvals, computed evidence, and saved results available for inspection and further discussion.
 

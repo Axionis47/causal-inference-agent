@@ -17,6 +17,7 @@ export function WorkspaceNavigation({ dataset }: { dataset: Dataset }) {
       : undefined;
   const context = pathname.includes("/context/");
   const chat = pathname.includes("/chat/");
+  const analysisRuns = pathname.includes("/analysis-runs/");
   const analysis =
     chat &&
     (search.view === "analysis" || (!search.view && Boolean(search.analysis)));
@@ -27,7 +28,7 @@ export function WorkspaceNavigation({ dataset }: { dataset: Dataset }) {
         to="/datasets/$datasetId"
         params={params}
         search={{ page: 1, fromConversation: saved?.id }}
-        aria-current={!context && !chat ? "page" : undefined}
+        aria-current={!context && !chat && !analysisRuns ? "page" : undefined}
       >
         Data
       </Link>
@@ -57,15 +58,10 @@ export function WorkspaceNavigation({ dataset }: { dataset: Dataset }) {
         Chat
       </Link>
       <Link
-        to="/datasets/$datasetId/chat/$versionId"
+        to="/datasets/$datasetId/analysis-runs/$versionId"
         params={params}
-        search={{
-          conversation: saved?.id,
-          analysis: search.analysis,
-          view: "analysis",
-        }}
-        resetScroll={false}
-        aria-current={analysis ? "page" : undefined}
+        search={{ conversation: saved?.id }}
+        aria-current={analysisRuns || analysis ? "page" : undefined}
       >
         Analysis
       </Link>

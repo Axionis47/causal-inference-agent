@@ -1,0 +1,93 @@
+{
+  "revision": "cluster-randomization-known-answers-1",
+  "shape_columns": ["clusters", "assigned", "allocations", "primary_tail"],
+  "shapes": [
+    [4, 2, 6, 2],
+    [5, 2, 10, 1],
+    [5, 3, 10, 1],
+    [6, 2, 15, 1],
+    [6, 3, 20, 2],
+    [6, 4, 15, 1],
+    [7, 2, 21, 1],
+    [7, 3, 35, 1],
+    [7, 4, 35, 1],
+    [7, 5, 21, 1],
+    [8, 2, 28, 1],
+    [8, 3, 56, 1],
+    [8, 4, 70, 2],
+    [8, 5, 56, 1],
+    [8, 6, 28, 1]
+  ],
+  "four_cluster": {
+    "cluster_ids": ["A", "B", "C", "D"],
+    "assigned": ["A", "B"],
+    "row_columns": ["unit_key", "cluster_id", "outcome", "placebo"],
+    "eligible_rows": [
+      ["a1", "A", "10", "2"],
+      ["b1", "B", "6", "4"],
+      ["b2", "B", "6", "4"],
+      ["b3", "B", "6", "4"],
+      ["c1", "C", "4", "2"],
+      ["c2", "C", "4", "2"],
+      ["c3", "C", "4", "2"],
+      ["d1", "D", "0", "4"]
+    ],
+    "excluded_row": ["a90", "A", "90", "90"],
+    "expected": {
+      "cluster_sizes": {"A": 1, "B": 3, "C": 3, "D": 1},
+      "primary_estimate": [6, 1],
+      "primary_tail": [2, 6],
+      "placebo_estimate": [0, 1],
+      "placebo_tail": [6, 6]
+    },
+    "traps": {
+      "person_weighted_estimate": [4, 1],
+      "excluded_row_admitted_estimate": [26, 1],
+      "excluded_row_admitted_tail": [2, 6],
+      "excluded_row_admitted_placebo_estimate": [22, 1],
+      "excluded_row_admitted_placebo_tail": [4, 6],
+      "adverse_placebo_a1": "4",
+      "adverse_placebo_estimate": [1, 1],
+      "adverse_placebo_tail": [6, 6]
+    }
+  },
+  "decimal_aggregation_tie": {
+    "rows": [
+      ["a1", "A", "0.1", "0"],
+      ["a2", "A", "0.2", "0"],
+      ["b1", "B", "0.15", "0"],
+      ["c1", "C", "0.05", "0"],
+      ["c2", "C", "0.25", "0"],
+      ["d1", "D", "0.15", "0"]
+    ],
+    "expected": {
+      "primary_estimate": [0, 1],
+      "primary_tail": [6, 6],
+      "placebo_estimate": [0, 1],
+      "placebo_tail": [6, 6]
+    }
+  },
+  "one_row_per_cluster": [
+    {
+      "id": "eight-cluster-extreme",
+      "assigned_count": 4,
+      "outcomes": ["8", "7", "6", "5", "4", "3", "2", "1"],
+      "estimate": [4, 1],
+      "tail": [2, 70]
+    },
+    {
+      "id": "five-cluster-unequal",
+      "assigned_count": 2,
+      "outcomes": ["8", "6", "4", "2", "0"],
+      "estimate": [5, 1],
+      "tail": [2, 10]
+    },
+    {
+      "id": "exact-decimal-tie",
+      "assigned_count": 2,
+      "outcomes": [".15", "0.150", "1.5e-1", "15E-2"],
+      "estimate": [0, 1],
+      "tail": [6, 6]
+    }
+  ]
+}

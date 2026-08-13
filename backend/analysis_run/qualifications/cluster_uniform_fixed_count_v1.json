@@ -1,0 +1,1841 @@
+{
+  "evidence": {
+    "checks": [
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "4395037ec818de7a8fd62f75699c65323cd4c98629f79e6d1113f683b37f9309",
+            "eligible_rows": 4,
+            "excluded_rows": 0,
+            "source_rows": 4
+          }
+        },
+        "case_id": "shape-4-2",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "4395037ec818de7a8fd62f75699c65323cd4c98629f79e6d1113f683b37f9309",
+            "eligible_rows": 4,
+            "excluded_rows": 0,
+            "source_rows": 4
+          }
+        },
+        "input_sha256": "cc09225717966027c1b336666ad7599efe4136715c030973b3dd796ecf8f0add",
+        "output_sha256": "929467ff3a88356fba64e3268121439af3288b5547176cfc490cedd84be6d9c0",
+        "shape": [
+          4,
+          2
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 10
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 5,
+            "eligible_membership_sha256": "38c39fa1dfa867784ee42be8093d4eab7374e9e50c37b242ade801e842b4d708",
+            "eligible_rows": 5,
+            "excluded_rows": 0,
+            "source_rows": 5
+          }
+        },
+        "case_id": "shape-5-2",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 10
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 5,
+            "eligible_membership_sha256": "38c39fa1dfa867784ee42be8093d4eab7374e9e50c37b242ade801e842b4d708",
+            "eligible_rows": 5,
+            "excluded_rows": 0,
+            "source_rows": 5
+          }
+        },
+        "input_sha256": "2d6ff8d3f729c143be8e5194b23686a51a4eb0786649aa85f2d458153c4afe8f",
+        "output_sha256": "f1eedb5ce185ac79390de394575a5aefa64e210277983b59eb0d7af5cad83986",
+        "shape": [
+          5,
+          2
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 10
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 3,
+            "cluster_count": 5,
+            "eligible_membership_sha256": "076f6a4ef15b22c0c65f80885484f7723177bb328c9144c1969d0d151e8d3ebf",
+            "eligible_rows": 5,
+            "excluded_rows": 0,
+            "source_rows": 5
+          }
+        },
+        "case_id": "shape-5-3",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 10
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 3,
+            "cluster_count": 5,
+            "eligible_membership_sha256": "076f6a4ef15b22c0c65f80885484f7723177bb328c9144c1969d0d151e8d3ebf",
+            "eligible_rows": 5,
+            "excluded_rows": 0,
+            "source_rows": 5
+          }
+        },
+        "input_sha256": "a1d71e47a845f4198c23e749162a8dae382794749cafb7c4a7cbf4f96fc1db25",
+        "output_sha256": "41284cd6197cc7b805f5aa1861dad9efe982a13d4f77a27fe486869502f7fa81",
+        "shape": [
+          5,
+          3
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 15,
+              "numerator": 15
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 15,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 6,
+            "eligible_membership_sha256": "f78134aff866a1be19b7a4eaeb03aee467fef752747c8930049c8dfccfaab1a7",
+            "eligible_rows": 6,
+            "excluded_rows": 0,
+            "source_rows": 6
+          }
+        },
+        "case_id": "shape-6-2",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 15,
+              "numerator": 15
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 15,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 6,
+            "eligible_membership_sha256": "f78134aff866a1be19b7a4eaeb03aee467fef752747c8930049c8dfccfaab1a7",
+            "eligible_rows": 6,
+            "excluded_rows": 0,
+            "source_rows": 6
+          }
+        },
+        "input_sha256": "ba8a9e5a3db8914caaba1e7bdd7b387f84c36038676ef696e25d36d8be114875",
+        "output_sha256": "3853aa145a9b2f502050d7ec28e85f63373207b502e93a27ac97421ffca88f29",
+        "shape": [
+          6,
+          2
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 20,
+              "numerator": 20
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 20,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 3,
+            "cluster_count": 6,
+            "eligible_membership_sha256": "42096c9849f15dc25056e9ddae5335f9b6166d60f61fa14255343d18f17de3c9",
+            "eligible_rows": 6,
+            "excluded_rows": 0,
+            "source_rows": 6
+          }
+        },
+        "case_id": "shape-6-3",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 20,
+              "numerator": 20
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 20,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 3,
+            "cluster_count": 6,
+            "eligible_membership_sha256": "42096c9849f15dc25056e9ddae5335f9b6166d60f61fa14255343d18f17de3c9",
+            "eligible_rows": 6,
+            "excluded_rows": 0,
+            "source_rows": 6
+          }
+        },
+        "input_sha256": "aa8aeed311cb8b2a6d7b7c6a58709ed5439d7318efb5a563b0e678a542320339",
+        "output_sha256": "66611d492907d02375f507bb8b721cbfa7279aa7ef879c391107ef20999ff5a2",
+        "shape": [
+          6,
+          3
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 15,
+              "numerator": 15
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 15,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 4,
+            "cluster_count": 6,
+            "eligible_membership_sha256": "50cc9db9a6345cb6a3e004aadc62cacc1f01793881752d495c504d71583c4501",
+            "eligible_rows": 6,
+            "excluded_rows": 0,
+            "source_rows": 6
+          }
+        },
+        "case_id": "shape-6-4",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 15,
+              "numerator": 15
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 15,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 4,
+            "cluster_count": 6,
+            "eligible_membership_sha256": "50cc9db9a6345cb6a3e004aadc62cacc1f01793881752d495c504d71583c4501",
+            "eligible_rows": 6,
+            "excluded_rows": 0,
+            "source_rows": 6
+          }
+        },
+        "input_sha256": "f081efa16b588b9b1dbe7febdc81c40aba3b14fc244141d1e0be317f742c7627",
+        "output_sha256": "b2e48e8e8a5bfd115652ed8a2f9608b43302bc9945bd5e352a193af57747874f",
+        "shape": [
+          6,
+          4
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 21,
+              "numerator": 21
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 21,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 7,
+            "eligible_membership_sha256": "5c0e8095a5c154e87c869b351f2be41b7e06955c3a6facdf5dc435cafc377c6c",
+            "eligible_rows": 7,
+            "excluded_rows": 0,
+            "source_rows": 7
+          }
+        },
+        "case_id": "shape-7-2",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 21,
+              "numerator": 21
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 21,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 7,
+            "eligible_membership_sha256": "5c0e8095a5c154e87c869b351f2be41b7e06955c3a6facdf5dc435cafc377c6c",
+            "eligible_rows": 7,
+            "excluded_rows": 0,
+            "source_rows": 7
+          }
+        },
+        "input_sha256": "6ba0b3fe411e05f7071d61a4cdb836d9887dc3aa2702b9b12ef781a17a3d318e",
+        "output_sha256": "7dd314915414b0e356ebfcdc09477a9b7719e9afc61bef4dab52aec1c93b37e4",
+        "shape": [
+          7,
+          2
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 35,
+              "numerator": 35
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 35,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 3,
+            "cluster_count": 7,
+            "eligible_membership_sha256": "3f6cfbbb803e9d027f85d9fbdf1868ca9601442a6db420629b96adfa385feefc",
+            "eligible_rows": 7,
+            "excluded_rows": 0,
+            "source_rows": 7
+          }
+        },
+        "case_id": "shape-7-3",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 35,
+              "numerator": 35
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 35,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 3,
+            "cluster_count": 7,
+            "eligible_membership_sha256": "3f6cfbbb803e9d027f85d9fbdf1868ca9601442a6db420629b96adfa385feefc",
+            "eligible_rows": 7,
+            "excluded_rows": 0,
+            "source_rows": 7
+          }
+        },
+        "input_sha256": "ed2f6d00b4bc77405e265e5fbb5059645b214382095e30155fc6b8b59b4e8b6e",
+        "output_sha256": "7642184e6cfbc9c221b486c42f0977f42c25d3ba46e55adbd3ba3a0835ab2f19",
+        "shape": [
+          7,
+          3
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 35,
+              "numerator": 35
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 35,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 4,
+            "cluster_count": 7,
+            "eligible_membership_sha256": "be7b1b7a3b1cbb312a427d389c17b3ed833ffa7f320f61534baa13adc6b16f9a",
+            "eligible_rows": 7,
+            "excluded_rows": 0,
+            "source_rows": 7
+          }
+        },
+        "case_id": "shape-7-4",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 35,
+              "numerator": 35
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 35,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 4,
+            "cluster_count": 7,
+            "eligible_membership_sha256": "be7b1b7a3b1cbb312a427d389c17b3ed833ffa7f320f61534baa13adc6b16f9a",
+            "eligible_rows": 7,
+            "excluded_rows": 0,
+            "source_rows": 7
+          }
+        },
+        "input_sha256": "eeecb05b59198d1234ed3c1e757f192c097ab0e8456a34b59bb0dc47b00ae617",
+        "output_sha256": "91ffa5e000a62bf22f16c803433e73d6a55bd9e89cc82d8a847a99e294a9df13",
+        "shape": [
+          7,
+          4
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 21,
+              "numerator": 21
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 21,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 5,
+            "cluster_count": 7,
+            "eligible_membership_sha256": "27a5f32de61e670defc8b72db947966e66484048a5846e99fd23256b20222b0e",
+            "eligible_rows": 7,
+            "excluded_rows": 0,
+            "source_rows": 7
+          }
+        },
+        "case_id": "shape-7-5",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 21,
+              "numerator": 21
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 21,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 5,
+            "cluster_count": 7,
+            "eligible_membership_sha256": "27a5f32de61e670defc8b72db947966e66484048a5846e99fd23256b20222b0e",
+            "eligible_rows": 7,
+            "excluded_rows": 0,
+            "source_rows": 7
+          }
+        },
+        "input_sha256": "9aa77ecf9db48b7f64c3fae395892d35b2a7574b1c31a62eaa1f2edbf61384fe",
+        "output_sha256": "031bd0acd44f3bdd72de36c519cb657f6b06ff1d89277a8b83800948d4430427",
+        "shape": [
+          7,
+          5
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 28,
+              "numerator": 28
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 28,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "8048973900180537487b01148e5cf2c1543dcd3bc179ba75a54f848a09fa676b",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "case_id": "shape-8-2",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 28,
+              "numerator": 28
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 28,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "8048973900180537487b01148e5cf2c1543dcd3bc179ba75a54f848a09fa676b",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "input_sha256": "10f2b885470b0d67b7f0ba7c613dc7b2a3549e6f6fb3cdaa52cad3ea537572af",
+        "output_sha256": "1ef5e51edf97e9ed61bfbc65d91d1ea8b807c21ca0b97ab964caf6f3b945ceee",
+        "shape": [
+          8,
+          2
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 56,
+              "numerator": 56
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 56,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 3,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "eacda66ec8dd6caaf70b58e68f0ff52a328f5fd4848e98001bcc81ffea5c5781",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "case_id": "shape-8-3",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 56,
+              "numerator": 56
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 56,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 3,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "eacda66ec8dd6caaf70b58e68f0ff52a328f5fd4848e98001bcc81ffea5c5781",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "input_sha256": "4f28c1532ea98a062f8ed1303d998f9f4097cc9b163af16c23290b09559eab11",
+        "output_sha256": "6e38a537779dee801e8b058c22acca1f304c609da7d44cb36d0bcbef5d5fa6d1",
+        "shape": [
+          8,
+          3
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 70,
+              "numerator": 70
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 70,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 4,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "fdb11daf3e403a0f4141f8b73b510e7738a6bdcf9cb12cbf1b1eb77075a86012",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "case_id": "shape-8-4",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 70,
+              "numerator": 70
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 70,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 4,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "fdb11daf3e403a0f4141f8b73b510e7738a6bdcf9cb12cbf1b1eb77075a86012",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "input_sha256": "bb4dc669d5de4e592fedba5eba7b22455e1428c14575af2a66b4745e6f088fe4",
+        "output_sha256": "fc242e1aaa02089dc6d8345823088c176507cec3c2562134fb33073662fd27d9",
+        "shape": [
+          8,
+          4
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 56,
+              "numerator": 56
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 56,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 5,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "8394df2e11f806050dd22101f6e6939997078d03bd405402fbffdda1a42f9640",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "case_id": "shape-8-5",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 56,
+              "numerator": 56
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 56,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 5,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "8394df2e11f806050dd22101f6e6939997078d03bd405402fbffdda1a42f9640",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "input_sha256": "a8c381ae772d44ac4348b864a79a274f8312cc35a988ca28a56d8abd69648a00",
+        "output_sha256": "de2bd8ca84bf9ed37444f887de54fd8734f652058dc509fee69554c5043da894",
+        "shape": [
+          8,
+          5
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 28,
+              "numerator": 28
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 28,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 6,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "6532cb0f33c865431cb176e5106f4c8c86bba4df9184a1f1585150988f79a7d8",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "case_id": "shape-8-6",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 28,
+              "numerator": 28
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 28,
+              "numerator": 1
+            }
+          },
+          "scope": {
+            "assigned_count": 6,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "6532cb0f33c865431cb176e5106f4c8c86bba4df9184a1f1585150988f79a7d8",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "input_sha256": "d7caa272517e53e4c1da45079629afaa8ac5a1dff58b6b66dfcce5ef362ff277",
+        "output_sha256": "be98075a0f6e29f36d2a78b2433c96d266bce08598960ed3c916c542ef9a0abb",
+        "shape": [
+          8,
+          6
+        ]
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 70,
+              "numerator": 70
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 4
+            },
+            "p_value": {
+              "denominator": 70,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 4,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "fdb11daf3e403a0f4141f8b73b510e7738a6bdcf9cb12cbf1b1eb77075a86012",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "case_id": "eight-cluster-extreme",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 70,
+              "numerator": 70
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 4
+            },
+            "p_value": {
+              "denominator": 70,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 4,
+            "cluster_count": 8,
+            "eligible_membership_sha256": "fdb11daf3e403a0f4141f8b73b510e7738a6bdcf9cb12cbf1b1eb77075a86012",
+            "eligible_rows": 8,
+            "excluded_rows": 0,
+            "source_rows": 8
+          }
+        },
+        "input_sha256": "7cc167820adde96efee12ff5b02218d80881bd1926f1f48124fffd616e8d24fe",
+        "output_sha256": "a42d70fcf76c44f01c89be89f9177205e03913b481bd15a0cdef5754faac6bc4"
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 10
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 5
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 5,
+            "eligible_membership_sha256": "38c39fa1dfa867784ee42be8093d4eab7374e9e50c37b242ade801e842b4d708",
+            "eligible_rows": 5,
+            "excluded_rows": 0,
+            "source_rows": 5
+          }
+        },
+        "case_id": "five-cluster-unequal",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 10
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 5
+            },
+            "p_value": {
+              "denominator": 10,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 5,
+            "eligible_membership_sha256": "38c39fa1dfa867784ee42be8093d4eab7374e9e50c37b242ade801e842b4d708",
+            "eligible_rows": 5,
+            "excluded_rows": 0,
+            "source_rows": 5
+          }
+        },
+        "input_sha256": "af06923cfd056e789156ae18d64ba46fd137746317e2e4ea537b94b16468b4cb",
+        "output_sha256": "d5a19de600a775b41f0e4527a93598aeba3c749d59f24c7aed547817a18ccca6"
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "4395037ec818de7a8fd62f75699c65323cd4c98629f79e6d1113f683b37f9309",
+            "eligible_rows": 4,
+            "excluded_rows": 0,
+            "source_rows": 4
+          }
+        },
+        "case_id": "exact-decimal-tie",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "4395037ec818de7a8fd62f75699c65323cd4c98629f79e6d1113f683b37f9309",
+            "eligible_rows": 4,
+            "excluded_rows": 0,
+            "source_rows": 4
+          }
+        },
+        "input_sha256": "7e977211f8c7d6446ca9ca5ac55af5edd79f507ee0910a091e5a7992a632e76c",
+        "output_sha256": "5cfe81b6bcdab6fc44232c12d6f270b5e72dd62d3c97a6869b4baf89c28b61fc"
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "6b235736f653e08aed78d41e8d53aa220d3d9d4484eb7d45869184a25c02bb8f",
+            "eligible_rows": 6,
+            "excluded_rows": 0,
+            "source_rows": 6
+          }
+        },
+        "case_id": "exact-decimal-aggregation",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "6b235736f653e08aed78d41e8d53aa220d3d9d4484eb7d45869184a25c02bb8f",
+            "eligible_rows": 6,
+            "excluded_rows": 0,
+            "source_rows": 6
+          }
+        },
+        "input_sha256": "95242d3cbcd535636f42e7fe8bfa1aedd66336a6442f1056fad2d759c3fedace",
+        "output_sha256": "199ccadd88548a1006462861e8f576e6b1d9ec31ab9560901d2eb2482a627e7b"
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 6
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "f401c2ac4d56b97165d88fbc4299d59036ce062e40dec0de5e28ec2a6697b750",
+            "eligible_rows": 8,
+            "excluded_rows": 1,
+            "source_rows": 9
+          }
+        },
+        "case_id": "four-cluster-pinned-roster",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 6
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "f401c2ac4d56b97165d88fbc4299d59036ce062e40dec0de5e28ec2a6697b750",
+            "eligible_rows": 8,
+            "excluded_rows": 1,
+            "source_rows": 9
+          }
+        },
+        "input_sha256": "5d0a46e5b013e1cf0209f8b38d0cc4b2f802eccc200e10c6800088a2dcf149ce",
+        "output_sha256": "9763227d53475d5412ac6592bb8b449587a6daec4fc73e269143f333b289cb61"
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 22
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 4
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 26
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "2b7457b828849a7a887b6d2454cad99a256f20d4fd9d9439b84050c6c3f62f6e",
+            "eligible_rows": 9,
+            "excluded_rows": 0,
+            "source_rows": 9
+          }
+        },
+        "case_id": "wrong-roster-witness",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 22
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 4
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 26
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "2b7457b828849a7a887b6d2454cad99a256f20d4fd9d9439b84050c6c3f62f6e",
+            "eligible_rows": 9,
+            "excluded_rows": 0,
+            "source_rows": 9
+          }
+        },
+        "input_sha256": "ee70c06e0d21e5ae088cd8021c89b4a69a885addca55c1669a4b91d5c2cf328e",
+        "output_sha256": "80c25078fc9f4ddf388083b2f47993a0738d3a23d9aba8ffcfb3daad4a5e0435"
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 6
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "f401c2ac4d56b97165d88fbc4299d59036ce062e40dec0de5e28ec2a6697b750",
+            "eligible_rows": 8,
+            "excluded_rows": 1,
+            "source_rows": 9
+          }
+        },
+        "case_id": "adverse-placebo",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 6
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "f401c2ac4d56b97165d88fbc4299d59036ce062e40dec0de5e28ec2a6697b750",
+            "eligible_rows": 8,
+            "excluded_rows": 1,
+            "source_rows": 9
+          }
+        },
+        "input_sha256": "83903adcf5bd1543fe1670f1873292094962acd4a19038986808afa14cb41d72",
+        "output_sha256": "e48b6ac9e8c5bf85fd7b3401ced332884e5dae484eea2c4c8d0e7d6d631a29a2"
+      },
+      {
+        "actual": {
+          "error_code": "unsupported_assignment_law"
+        },
+        "case_id": "pair_restricted",
+        "expected": {
+          "error_code": "unsupported_assignment_law"
+        },
+        "input_sha256": "765a0d1f43cb56ce2958174bff0bb1dee1397dc22be1e1d6ea25209d13e3846b",
+        "output_sha256": "565d86efbb0416da6b6327d98d7d52c159b956701435d19a98cdb06da98e4d91"
+      },
+      {
+        "actual": {
+          "error_code": "unsupported_assignment_law"
+        },
+        "case_id": "observational",
+        "expected": {
+          "error_code": "unsupported_assignment_law"
+        },
+        "input_sha256": "307c0d816a79a3d79913466ca381de680baa3c00393f371fd64d73d25af1ccfa",
+        "output_sha256": "565d86efbb0416da6b6327d98d7d52c159b956701435d19a98cdb06da98e4d91"
+      },
+      {
+        "actual": {
+          "error_code": "unsupported_shape"
+        },
+        "case_id": "unsupported-shape-3-1",
+        "expected": {
+          "error_code": "unsupported_shape"
+        },
+        "input_sha256": "b48ce06de49bf60480f1d57559add2a71dacb906b5fd259dde4521df22747643",
+        "output_sha256": "6451ced4b913cb23db4c24d7386553887469783e044de3f1dac05dc676206513"
+      },
+      {
+        "actual": {
+          "error_code": "unsupported_shape"
+        },
+        "case_id": "unsupported-shape-9-4",
+        "expected": {
+          "error_code": "unsupported_shape"
+        },
+        "input_sha256": "259446ca6542097a0f87379050d2913f40e9bae6f636d440990fce52dede70d2",
+        "output_sha256": "6451ced4b913cb23db4c24d7386553887469783e044de3f1dac05dc676206513"
+      },
+      {
+        "actual": {
+          "error_code": "unsupported_shape"
+        },
+        "case_id": "unsupported-shape-8-1",
+        "expected": {
+          "error_code": "unsupported_shape"
+        },
+        "input_sha256": "e4d3ccca9eef200466d2b220e403b8c6ab1ffed23168136b986ef7f8ee154f60",
+        "output_sha256": "6451ced4b913cb23db4c24d7386553887469783e044de3f1dac05dc676206513"
+      },
+      {
+        "actual": {
+          "error_code": "duplicate_eligible_unit"
+        },
+        "case_id": "duplicate-eligible-row",
+        "expected": {
+          "error_code": "duplicate_eligible_unit"
+        },
+        "input_sha256": "495801b8fe720176218f3bbd28b54d13d59b259211bfad41d5314a248e53c008",
+        "output_sha256": "7e9b2e9c79ffea92b4468e858ccdf95b03c3eb552c5823ec610c374660e97c2a"
+      },
+      {
+        "actual": {
+          "error_code": "duplicate_roster_key"
+        },
+        "case_id": "duplicate-eligibility-key",
+        "expected": {
+          "error_code": "duplicate_roster_key"
+        },
+        "input_sha256": "2daf671d18c72a92fdf0046d3d992830fbe398c00296e3cf13441a57c4b18e38",
+        "output_sha256": "6802ebacd3e99e55370c2e66e25f6b22fe30a1e65b9a9379704336120e84f85e"
+      },
+      {
+        "actual": {
+          "error_code": "missing_eligible_unit"
+        },
+        "case_id": "missing-eligible-unit-in-nonempty-cluster",
+        "expected": {
+          "error_code": "missing_eligible_unit"
+        },
+        "input_sha256": "bc2131c27b4a2bbff9d5ffc4c0ed488bc096026121cbb0532ff2fe8de0bcfefe",
+        "output_sha256": "c6bcf3b90e77bd4f40e319ef8d999afc02ff825e6aaa391419f19158a39d7b94"
+      },
+      {
+        "actual": {
+          "error_code": "missing_cluster"
+        },
+        "case_id": "missing-cluster",
+        "expected": {
+          "error_code": "missing_cluster"
+        },
+        "input_sha256": "e585dcbea095ce7b8237b9b771e2ff0db760dca2283a73c2e72af77afd211589",
+        "output_sha256": "ce4068499bf0cebabd30153b4d2b6eca8f3fe5eba75e89014a16f8800b034af4"
+      },
+      {
+        "actual": {
+          "error_code": "assignment_count_mismatch"
+        },
+        "case_id": "assigned-count-mismatch",
+        "expected": {
+          "error_code": "assignment_count_mismatch"
+        },
+        "input_sha256": "94e23bcf195912525ce5f836c6c5259d392d890dd91d6e09d3085b05a282d7f0",
+        "output_sha256": "290b6af319c6ca7b76f6fb336fa52091e58bc3e3c0c996f74fb30058e73fc8af"
+      },
+      {
+        "actual": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 6
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "4ebf21d2a74dfd34d2ee295fd85425a495fdfc92f3256725c495e748c4396b39",
+            "eligible_rows": 8,
+            "excluded_rows": 1,
+            "source_rows": 9
+          }
+        },
+        "case_id": "unicode-eligible-key",
+        "expected": {
+          "placebo": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 6
+            }
+          },
+          "primary": {
+            "effect": {
+              "denominator": 1,
+              "numerator": 6
+            },
+            "p_value": {
+              "denominator": 6,
+              "numerator": 2
+            }
+          },
+          "scope": {
+            "assigned_count": 2,
+            "cluster_count": 4,
+            "eligible_membership_sha256": "4ebf21d2a74dfd34d2ee295fd85425a495fdfc92f3256725c495e748c4396b39",
+            "eligible_rows": 8,
+            "excluded_rows": 1,
+            "source_rows": 9
+          }
+        },
+        "input_sha256": "186dcc800e6eac121e7b6fceb1b79a6bae6dbf09407551eab48582afdaa0adf1",
+        "output_sha256": "9507c35de7e040da84d6b7b24d90ddc54620764cc6aff2bb7ca3ef5238a4c77d"
+      },
+      {
+        "actual": {
+          "error_code": "invalid_input"
+        },
+        "case_id": "invalid-unicode-key",
+        "expected": {
+          "error_code": "invalid_input"
+        },
+        "input_sha256": "fbea1e43816f3714049bdf6c9aaaaf63874ff865729190daed5d253a714bbfc3",
+        "output_sha256": "9dcb9e710e00c98d4b004dde75d69a0814230fc761825af18238a63cfc68f140"
+      },
+      {
+        "actual": {
+          "error_code": "inconsistent_assignment"
+        },
+        "case_id": "contradictory-assignment",
+        "expected": {
+          "error_code": "inconsistent_assignment"
+        },
+        "input_sha256": "7a23890fa8b9552938e052ce76c9e18b32816084b08a3840f3ae86b556d6b217",
+        "output_sha256": "66039bf6ffab68c9830723bbab40b0b748a5eca612f8edb745808a92cff91775"
+      },
+      {
+        "actual": {
+          "error_code": "undeclared_cluster"
+        },
+        "case_id": "undeclared-cluster",
+        "expected": {
+          "error_code": "undeclared_cluster"
+        },
+        "input_sha256": "a1e436277f8ad2568b04f181b1a682537d34d24692654a8d9f0c85c4e6a2ed5c",
+        "output_sha256": "79be4739eb4c7ec72e5e3f6d9dbd938c17b5ee67814a855331238f97a8926f3d"
+      },
+      {
+        "actual": {
+          "error_code": "missing_response"
+        },
+        "case_id": "missing-placebo-value",
+        "expected": {
+          "error_code": "missing_response"
+        },
+        "input_sha256": "1b3131441108507c69f5ae95f18175ff820e301bbb5380d3bb08265168d1ffd7",
+        "output_sha256": "3daec1556a38b3e23305700f143d24566c082dac01ebf5820efdfcc3020b70c4"
+      },
+      {
+        "actual": {
+          "error_code": "invalid_decimal"
+        },
+        "case_id": "nonfinite-outcome",
+        "expected": {
+          "error_code": "invalid_decimal"
+        },
+        "input_sha256": "b75c5f84ac9308c49374ffc2d3f669409518dde90be4608cca5147c8e8a7a3c1",
+        "output_sha256": "e54a446218aa3e03b1cd339fe99f4359f3b93c616cb2a5c40708b6d4a76a21db"
+      },
+      {
+        "actual": {
+          "error_code": "invalid_decimal"
+        },
+        "case_id": "nonfinite-placebo",
+        "expected": {
+          "error_code": "invalid_decimal"
+        },
+        "input_sha256": "6000023d5c87ce9e025253f5c8cb8c30c9535eafd0210c5c57ca8de68608462d",
+        "output_sha256": "e54a446218aa3e03b1cd339fe99f4359f3b93c616cb2a5c40708b6d4a76a21db"
+      }
+    ],
+    "fixture_suite_sha256": "297b981dc33136cf3ad61d5c0a06e95bff044b93aa9c46cb7d8994b6df9e4bca",
+    "runtime_image_id": "sha256:2f577d63c9b2b28f4cce926e5560b239414448068a4964da9d717f6c558b355d",
+    "verifier_sha256": "2d28c77134624a1c077e72d9748e0b4419d334c905a7e775cc88132b43ebba05"
+  },
+  "manifest": {
+    "capability_id": "cluster.uniform_fixed_count",
+    "interface_revision": 1,
+    "operation_sha256": "8d360472dab0a367b5a7d37b9be09d3c9715fe7291e96057404f65ed4c5dd6fb",
+    "runtime": {
+      "architecture": "aarch64",
+      "identity_revision": 1,
+      "implementation": "cpython",
+      "interpreter_sha256": "36727872f3be3469d83c23705431d90ab2b408a0ba1e3008ba3d4dd337b7f481",
+      "platform": "linux",
+      "platform_stdlib_sha256": null,
+      "python": "3.12.15",
+      "python_library_sha256": "e47624a4110459ecaee76c1f1ece63bd92f5d93da04f18c8dc305addad453aae",
+      "stdlib_sha256": "c036708c670c079857c4016710d55cd93651917265f4423cba454222ff28ed47"
+    },
+    "runtime_sha256": "180bdfa07911fbc005ef19fdc0fb19be2c599c915daad1ce5b8c4a809d52cab6"
+  },
+  "profile": {
+    "assignment_law": "uniform_complete_fixed_count",
+    "input_semantics": [
+      "An explicit pinned eligible-unit roster with exactly one precomputed response row per eligible unit.",
+      "A consistent original assignment for each predeclared cluster and complete uniform fixed-count assignment support.",
+      "Finite decimal outcome and pre-assignment placebo values for every eligible unit.",
+      "An equal-weight treated-minus-control contrast of eligible cluster means.",
+      "An inclusive two-sided Fisher sharp-null test over the exact assignment support."
+    ],
+    "max_allocations": 70,
+    "max_decimal_digits": 1000,
+    "max_decimal_exponent": 1000,
+    "max_request_bytes": 67108864,
+    "receipt_types": [
+      "experiment.cluster_uniform_fixed_count.v1"
+    ],
+    "required_checks": [
+      "pre_assignment_placebo"
+    ],
+    "supported_shapes": [
+      [
+        4,
+        2
+      ],
+      [
+        5,
+        2
+      ],
+      [
+        5,
+        3
+      ],
+      [
+        6,
+        2
+      ],
+      [
+        6,
+        3
+      ],
+      [
+        6,
+        4
+      ],
+      [
+        7,
+        2
+      ],
+      [
+        7,
+        3
+      ],
+      [
+        7,
+        4
+      ],
+      [
+        7,
+        5
+      ],
+      [
+        8,
+        2
+      ],
+      [
+        8,
+        3
+      ],
+      [
+        8,
+        4
+      ],
+      [
+        8,
+        5
+      ],
+      [
+        8,
+        6
+      ]
+    ]
+  },
+  "record_revision": 1,
+  "reviewed_by": "Codex independent Slice 2A reviewer"
+}

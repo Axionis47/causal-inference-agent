@@ -12,7 +12,6 @@ import { TaskInspector } from "./tasks";
 import { SharedProviderAttempts } from "./provider-attempts";
 import { TreatmentBindings } from "./treatment-bindings";
 import { ProgramDecision } from "./program-decision";
-import { AnalysisStart } from "./readiness";
 import { FrozenContext } from "./frozen-context";
 import { AuthorityInspector, AssumptionDetails } from "./authority";
 import {
@@ -31,15 +30,11 @@ type AnalysisAction =
 
 export function AnalysisPanel({
   conversationId,
-  contextRevisionId,
-  contextUpdating,
   datasetId,
   versionId,
   selected,
 }: {
   conversationId: string;
-  contextRevisionId: string | null;
-  contextUpdating: boolean;
   datasetId: string;
   versionId: string;
   selected?: string;
@@ -52,11 +47,6 @@ export function AnalysisPanel({
     { refetchInterval: 5000 },
   );
   const identity = selected ?? list.data?.[0]?.id;
-  const active = list.data?.some(
-    (a) =>
-      !a.read_only &&
-      ["queued", "running", "awaiting_approval"].includes(a.status),
-  );
   return (
     <aside className="panel analysis-panel" aria-label="Analysis workspace">
       <div className="panel-heading">
@@ -105,35 +95,14 @@ export function AnalysisPanel({
             versionId={versionId}
           />
         )}
-        <AnalysisStart
-          key={contextRevisionId ?? "no-context"}
-          conversationId={conversationId}
-          contextRevisionId={contextRevisionId}
-          contextUpdating={contextUpdating}
-          activity={
-            list.isPending
-              ? "checking"
-              : list.error
-                ? "unavailable"
-                : active
-                  ? "active"
-                  : "idle"
-          }
-          datasetId={datasetId}
-          versionId={versionId}
-          onPrepared={async (id) => {
-            await list.refetch();
-            await navigate({
-              to: route,
-              params: { datasetId, versionId },
-              search: {
-                conversation: conversationId,
-                analysis: id,
-                view: "analysis",
-              },
-            });
-          }}
-        />
+        <Link
+          className="text-primary underline underline-offset-2"
+          to="/datasets/$datasetId/analysis-runs/$versionId"
+          params={{ datasetId, versionId }}
+          search={{ conversation: conversationId }}
+        >
+          Open Analysis Runs
+        </Link>
       </div>
     </aside>
   );

@@ -23,7 +23,9 @@ services:
       STORAGE_DIR: /storage
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       ALLOWED_ORIGINS: ${APP_ORIGIN:-http://127.0.0.1:8088}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      EXPERIMENT_CODING_ENABLED: ${EXPERIMENT_CODING_ENABLED:-true}
+      EXPERIMENT_LIVE_ENABLED: ${EXPERIMENT_LIVE_ENABLED:-false}
     volumes: ["./.runtime/files:/storage"]
     depends_on:
       db:
@@ -38,8 +40,8 @@ services:
       DATABASE_URL: postgresql+psycopg://causal:${DB_PASSWORD}@db:5432/causal
       STORAGE_DIR: /storage
       VERTEX_PROJECT: ${VERTEX_PROJECT:-}
-      VERTEX_LOCATION: ${VERTEX_LOCATION:-us-central1}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      VERTEX_LOCATION: ${VERTEX_LOCATION:-us}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
       GOOGLE_APPLICATION_CREDENTIALS: /credentials/adc.json
       # Local ARM Docker can misreport CPU capabilities to OpenSSL. Use its portable path.
       OPENSSL_armcap: ${OPENSSL_ARM_CAP:-0}
@@ -48,6 +50,10 @@ services:
       LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-causal-context}
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
       SANDBOX_QUEUE: /queue
+      EXPERIMENT_DESIGN_SLICE_SECONDS: ${EXPERIMENT_DESIGN_SLICE_SECONDS:-90}
+      EXPERIMENT_DESIGN_TOKEN_CEILING: ${EXPERIMENT_DESIGN_TOKEN_CEILING:-2000000}
+      EXPERIMENT_CODING_ENABLED: ${EXPERIMENT_CODING_ENABLED:-true}
+      EXPERIMENT_LIVE_ENABLED: ${EXPERIMENT_LIVE_ENABLED:-false}
     volumes:
       - "./.runtime/files:/storage"
       - "./.runtime/sandbox:/queue"

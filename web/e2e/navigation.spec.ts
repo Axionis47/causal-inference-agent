@@ -49,7 +49,7 @@ test("workspace switching preserves drafts and context returns to the same saved
   const tabs = page.getByRole("navigation", { name: "Dataset workspace" });
   await tabs.getByRole("link", { name: "Analysis", exact: true }).click();
   await expect(
-    page.getByRole("complementary", { name: "Analysis workspace" }),
+    page.getByRole("heading", { name: "Analysis Runs", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Conversation", exact: true }),

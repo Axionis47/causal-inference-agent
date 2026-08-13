@@ -7,6 +7,20 @@ It separates runtime components, domain ownership, and code dependencies.
 The [component contracts](component-contracts.md) define handoffs between components.
 The [data model](data-model.md) defines durable records.
 
+## Primary Analysis workflow
+
+The **Analysis** link opens the Experiment Run workspace. Start Analysis binds the
+applied question, dataset version, and Context Pack. Design seals the reviewed
+scientific policy. Coding generates Python for that policy and checks it against
+an independent synthetic reference in the enforcing sandbox. A verified program
+can execute on the authorized projection and publish a saved result for Chat.
+
+`backend/analysis_run` owns the Run and policy contracts. Integrations wire the
+Design, Coding, and live worker jobs. Historical registered analyses remain
+available from their saved links.
+
+[Design and Coding handoff](experiment-design-handoff.md) · [Live results](experiment-live-results.md)
+
 ## Runtime structure
 
 ```mermaid

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
-from typing import Any
+from typing import Any, Literal
 
 from google import genai
 from google.genai import types
@@ -15,10 +15,16 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from backend.config import settings
 
 _THINKING_MODELS = {"gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"}
+_THINKING_LEVEL_MODELS = {"gemini-3.8-flash"}
+type ThinkingLevel = Literal["MINIMAL", "LOW", "MEDIUM", "HIGH"]
 
 
 def supports_thinking(model: str) -> bool:
     return model.rsplit("/", 1)[-1] in _THINKING_MODELS
+
+
+def supports_thinking_level(model: str) -> bool:
+    return model.rsplit("/", 1)[-1] in _THINKING_LEVEL_MODELS
 
 
 @dataclass(frozen=True)
@@ -35,6 +41,7 @@ class PreparedModelRequest[T: BaseModel]:
     images: tuple[bytes, ...]
     reference_decoder: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     preflight: Callable[[], None] | None = None
+    thinking_level: ThinkingLevel | None = None
 
     @property
     def payload(self) -> dict[str, object]:
@@ -52,10 +59,12 @@ def prepare[T: BaseModel](
     schema_format: str = "response_schema",
     reference_decoder: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     preflight: Callable[[], None] | None = None,
+    thinking_level: ThinkingLevel | None = None,
 ) -> PreparedModelRequest[T]:
     return PreparedModelRequest(schema, system, json.dumps(payload, ensure_ascii=False), model,
         json.dumps(encoded_schema if encoded_schema is not None else provider_schema(schema)),
-        schema_format, max_output_tokens, thinking_budget, tuple(images or []), reference_decoder, preflight)
+        schema_format, max_output_tokens, thinking_budget, tuple(images or []), reference_decoder, preflight,
+        thinking_level)
 
 
 @dataclass(frozen=True)
@@ -112,7 +121,10 @@ def _observe(
         "output_limit": limit,
         "provider_schema_format": schema_format,
         "thinking_config": thinking_config.model_dump(mode="json", exclude_none=True) if thinking_config else None,
-        "thinking_limit_kind": "soft" if thinking_config else "provider_default",
+        "thinking_limit_kind": (
+            "level" if thinking_config and thinking_config.thinking_level
+            else "soft" if thinking_config else "provider_default"
+        ),
         "finish_reason": first.get("finish_reason"),
         "finish_message": first.get("finish_message"),
         "candidate_finishes": candidates,
@@ -212,7 +224,14 @@ def structured[T: BaseModel](request: PreparedModelRequest[T]) -> T:
         model.rsplit("/", 1)[-1] not in _THINKING_MODELS or not 0 <= thinking_budget < max_output_tokens
     ):
         raise ValueError("Explicit thinking budgets require a supported Gemini 2.5 text model and room within the total output limit.")
-    thinking = types.ThinkingConfig(thinking_budget=thinking_budget, include_thoughts=False) if thinking_budget is not None else None
+    level = request.thinking_level
+    if level is not None and (thinking_budget is not None or not supports_thinking_level(model)):
+        raise ValueError("Use a supported thinking level without a numeric thinking budget.")
+    thinking = None
+    if level is not None:
+        thinking = types.ThinkingConfig(thinking_level=types.ThinkingLevel(level), include_thoughts=False)
+    elif thinking_budget is not None:
+        thinking = types.ThinkingConfig(thinking_budget=thinking_budget, include_thoughts=False)
     schema_format = request.schema_format
     encoded_schema = request.schema
     config = settings()

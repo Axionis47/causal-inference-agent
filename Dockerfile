@@ -4,6 +4,7 @@ RUN pip install --no-cache-dir uv==0.12.0
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-cache
 COPY backend ./backend
+COPY docker/explore.requirements.txt docker/experiment_program.py docker/synthetic_experiment_dispatcher.py ./docker/
 COPY migrations ./migrations
 COPY alembic.ini ./
 RUN useradd --uid 10001 --create-home app && mkdir /storage && chown app:app /storage

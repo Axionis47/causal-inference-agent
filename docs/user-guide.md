@@ -106,26 +106,13 @@ An optional unknown role does not automatically prevent readiness.
 
 ## Start and inspect analysis
 
-Precondition: Readiness permits analysis preparation.
+1. Select **Analysis** in the workspace navigation and confirm the applied question and dataset version.
+2. Select **Start Analysis** to pin the original question, dataset version, and Context Pack.
+3. Open **Policy** to inspect the reviewed Design, including its effects, methods, and checks.
+4. Open **Coding** to follow generated implementation and independent synthetic verification.
+5. If live execution is enabled, open the saved verified result in Chat to discuss it.
 
-1. Select **Analysis** in the workspace navigation.
-2. Check the finalized question and selected context revision.
-3. Select **Run analysis**.
-4. Follow the study, design, and computation progress.
-5. Follow the run status, review requests, and available results.
-6. If the run stops, inspect its status and recovery action.
-
-Expected result: The run preserves its exact dataset, context, question, brief, and readiness receipt.
-Later chat messages cannot enrich that run.
-
-For troubleshooting, expand **Technical details**.
-It contains agent summaries, accepted handoffs, saved tool receipts, budgets, and event logs.
-Historical runs retain their original checkpoint inspectors.
-Use these details to trace a finding to its supporting records or understand a recovery action.
-
-Connection status is separate from scientific progress.
-A connected event stream does not mean that an agent has finished.
-An unavailable trace does not mean that a task did not run.
+[Design and Coding contract](experiment-design-handoff.md)
 
 ## Review and approve the frozen analysis
 

@@ -37,6 +37,12 @@ const ChatWorkspace = lazy(() =>
   })),
 );
 
+const AnalysisRunWorkspace = lazy(() =>
+  import("@/features/analysis-run/workspace").then((module) => ({
+    default: module.AnalysisRunWorkspace,
+  })),
+);
+
 const root = createRootRoute({
   component: () => (
     <Suspense fallback={<Loading />}>
@@ -136,17 +142,47 @@ const chat = createRoute({
     conversation: z.string().uuid().optional().catch(undefined),
     revision: z.string().uuid().optional().catch(undefined),
     analysis: z.string().uuid().optional().catch(undefined),
+    result: z.object({
+      run: z.string().uuid(),
+      id: z.string().uuid(),
+      version: z.number().int().positive(),
+    }).optional().catch(undefined),
     view: z.enum(["chat", "analysis"]).optional().catch(undefined),
   }),
   component: () => (
     <ChatWorkspace {...chat.useParams()} {...chat.useSearch()} />
   ),
 });
+const analysisRuns = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: "/datasets/$datasetId/analysis-runs/$versionId",
+  validateSearch: z.object({
+    conversation: z.string().uuid().optional().catch(undefined),
+    run: z.string().uuid().optional().catch(undefined),
+    section: z.enum(["overview", "policy", "coding", "evidence", "events"]).optional().catch(undefined),
+    evidence: z.string().max(250).optional().catch(undefined),
+    policyRevision: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100_000)
+      .optional()
+      .catch(undefined),
+  }),
+  component: () => (
+    <AnalysisRunWorkspace
+      key={`${analysisRuns.useParams().versionId}:${analysisRuns.useSearch().conversation ?? ""}`}
+      {...analysisRuns.useParams()}
+      {...analysisRuns.useSearch()}
+    />
+  ),
+});
+
 export const router = createRouter({
   routeTree: root.addChildren([
     index,
     login,
-    protectedRoute.addChildren([library, detail, context, chat]),
+    protectedRoute.addChildren([library, detail, context, chat, analysisRuns]),
   ]),
   defaultPendingComponent: Loading,
 });

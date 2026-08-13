@@ -80,6 +80,27 @@ def test_success_preserves_exact_text_and_metadata_outside_typed_model(monkeypat
     assert model_access.response_artifacts(value)[1]["usage"]["prompt_token_count"] == 100
 
 
+def test_structured_request_decodes_transport_values_before_validation(monkeypatch):
+    raw = '{"wire_count":7}'
+    calls = client(monkeypatch, response(raw))
+
+    def preflight():
+        assert not calls
+
+    def decode(values):
+        assert len(calls) == 1
+        return {"count": values["wire_count"]}
+
+    request = model_access.prepare(
+        Reply, "Test the compiled transport format", {}, "gemini-3.8-flash",
+        reference_decoder=decode, preflight=preflight, thinking_level="MEDIUM",
+    )
+    result = model_access.structured(request)
+    assert result.count == 7
+    raw_saved, metrics = model_access.response_artifacts(result)
+    assert raw_saved == raw and metrics["thinking_config"]["thinking_level"] == "MEDIUM"
+
+
 def test_invalid_json_keeps_finish_reason_usage_and_exact_original_text(monkeypatch):
     raw = '\n{"count": '
     calls = client(monkeypatch, response(raw, reason="MAX_TOKENS"))

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { useMutation } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { Send } from "lucide-react";
-import { client, errorMessage } from "@/lib/api/client";
+import { client, errorMessage, queryClient } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 import { ErrorMessage } from "@/components/feedback";
 
@@ -31,23 +31,32 @@ export function Composer({
   onSent: () => Promise<void>;
 }) {
   const [mode, setMode] = useState<"chat" | "context">("chat");
+  const draftKey = ["chat-draft", conversationId] as const;
+  const [restored, setRestored] = useState(() => queryClient.getQueryData<string>(draftKey) ?? "");
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    defaultValues: { text: "" },
+    defaultValues: { text: restored },
   });
   const submission = useRef<{
     signature: string;
     id: string;
     expectedTurn: number;
   } | null>(null);
-  const dirty = form.formState.isDirty;
+  const dirty = form.formState.isDirty || Boolean(restored);
   useBlocker({
-    shouldBlockFn: ({ current, next }) =>
-      dirty &&
-      (next.pathname !== current.pathname ||
-        !("conversation" in next.search) ||
-        next.search.conversation !== conversationId) &&
-      !window.confirm("Discard your unsent message?"),
+    shouldBlockFn: ({ current, next }) => {
+      const sameConversation =
+        "conversation" in next.search && next.search.conversation === conversationId;
+      if (sameConversation && next.pathname.includes("/analysis-runs/")) {
+        queryClient.setQueryDefaults(["chat-draft"], { gcTime: Infinity });
+        queryClient.setQueryData(draftKey, form.getValues("text"));
+        return false;
+      }
+      if (sameConversation && next.pathname === current.pathname) return false;
+      if (form.getValues("text") && !window.confirm("Discard your unsent message?")) return true;
+      queryClient.removeQueries({ queryKey: draftKey, exact: true });
+      return false;
+    },
     enableBeforeUnload: dirty,
   });
   const send = useMutation({
@@ -80,7 +89,9 @@ export function Composer({
       }
     },
     onSuccess: async () => {
-      form.reset();
+      form.reset({ text: "" });
+      setRestored("");
+      queryClient.removeQueries({ queryKey: draftKey, exact: true });
       submission.current = null;
       await onSent();
     },
