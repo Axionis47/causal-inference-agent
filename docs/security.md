@@ -80,9 +80,7 @@ The runner reports an enforcement heartbeat and runtime hash.
 The worker rejects an unavailable or mismatched runtime.
 It checks output file type, size, format, and declared numerical facts before publication.
 
-For analysis diagnostics, the harness constructs restricted input bytes first.
-The script cannot fetch withheld outcomes from application storage.
-For approved execution, the input manifest binds the permitted columns and exact source identity.
+Coding generates Python against pinned libraries. Independent synthetic verification checks it before any authorized application. The worker requires a matching runtime with gated execution support before staging the projected table. It waits for the supervisor to acknowledge the exact request and rechecks the grant before release.
 
 Local isolation is implemented.
 A dedicated cloud runner with gVisor remains a deployment target.
@@ -100,22 +98,12 @@ Review the provider and trace configuration before using sensitive study materia
 Credentials remain server-side and are not part of frontend bundles.
 Compose injects model and trace credentials into the worker.
 
-The documentation update did not change provider retention settings or organization policy.
-It did not send a new model test request.
-
 ## Scientific integrity boundaries
 
 Only the frozen context can supply source authority after analysis launch.
 Model memory and later chat cannot add source facts.
-Assumption candidates remain inactive until the supported causal rules admit reliance.
+The accepted policy names conditional assumptions and freezes the effects, estimator, inference and check obligations before application. A passing synthetic check covers the tested inputs and outcomes. It cannot establish the truth of the assumptions or guarantee that the design identifies the effect.
 
-The graph freezes before diagnostics.
-The executable specification freezes before target-effect execution.
-Approval binds exact science, program, inputs, and runtime.
-Programming recovery cannot authorize scientific redesign.
-
-These controls protect recorded decisions and access boundaries.
-They do not prove that supplied evidence or generated code is scientifically correct.
 See [verification](verification.md) for required scientific checks.
 
 ## Deployment boundary

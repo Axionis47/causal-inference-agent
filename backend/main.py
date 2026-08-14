@@ -8,10 +8,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.auth import router as auth_router
+from backend.chat.ports import ChatConflict, ChatNotFound
 from backend.config import settings
-from backend.context.routes import router as context_router
+from backend.context.ports import ContextConflict, ContextNotFound
 from backend.contracts import Error
-from backend.datasets.routes import router as datasets_router
+from backend.datasets.application import DatasetNotFound, SubmissionConflict
 from backend.db import engine
 from backend.integration.http import routers
 
@@ -77,6 +78,20 @@ async def unavailable(request: Request, error: Exception) -> JSONResponse:
     )
 
 
+@app.exception_handler(ChatNotFound)
+@app.exception_handler(ContextNotFound)
+@app.exception_handler(DatasetNotFound)
+async def not_found(request: Request, error: DatasetNotFound | ContextNotFound | ChatNotFound) -> JSONResponse:
+    return JSONResponse({"detail": str(error)}, status_code=404)
+
+
+@app.exception_handler(ChatConflict)
+@app.exception_handler(ContextConflict)
+@app.exception_handler(SubmissionConflict)
+async def conflict(request: Request, error: SubmissionConflict | ContextConflict | ChatConflict) -> JSONResponse:
+    return JSONResponse({"detail": str(error)}, status_code=409)
+
+
 @app.exception_handler(ValueError)
 async def invalid_value(request: Request, error: ValueError) -> JSONResponse:
     return JSONResponse({"detail": str(error)}, status_code=422)
@@ -90,7 +105,5 @@ def health() -> dict[str, str]:
 
 
 app.include_router(auth_router)
-app.include_router(datasets_router)
-app.include_router(context_router)
 for router in routers():
     app.include_router(router)

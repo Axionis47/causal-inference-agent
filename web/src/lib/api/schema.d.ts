@@ -414,211 +414,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/conversations/{conversation_id}/analysis-readiness": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Readiness */
-        get: operations["readiness_api_conversations__conversation_id__analysis_readiness_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/conversations/{conversation_id}/analyses": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Analyses */
-        get: operations["list_analyses_api_conversations__conversation_id__analyses_get"];
-        put?: never;
-        /** Prepare */
-        post: operations["prepare_api_conversations__conversation_id__analyses_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analyses/{run_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read */
-        get: operations["read_api_analyses__run_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analyses/{run_id}/agents/{agent_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Agent Detail */
-        get: operations["agent_detail_api_analyses__run_id__agents__agent_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analyses/{run_id}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve */
-        post: operations["approve_api_analyses__run_id__approve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analyses/{run_id}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retry */
-        post: operations["retry_api_analyses__run_id__retry_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analyses/{run_id}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject */
-        post: operations["reject_api_analyses__run_id__reject_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analyses/{run_id}/revise-program": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Revise Program */
-        post: operations["revise_program_api_analyses__run_id__revise_program_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analyses/{run_id}/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Stream */
-        get: operations["stream_api_analyses__run_id__events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analyses/{run_id}/files/{filename}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Artifact */
-        get: operations["artifact_api_analyses__run_id__files__filename__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analyses/{run_id}/checkpoints/{receipt_id}/input": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Checkpoint Input */
-        get: operations["checkpoint_input_api_analyses__run_id__checkpoints__receipt_id__input_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analyses/{run_id}/provider-attempts/{attempt_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Provider Attempt */
-        get: operations["provider_attempt_api_analyses__run_id__provider_attempts__attempt_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/analysis-runs": {
         parameters: {
             query?: never;
@@ -820,90 +615,6 @@ export interface components {
             /** Empirical Support Check */
             empirical_support_check: string;
         };
-        /** AdmissionView */
-        AdmissionView: {
-            /** Receipt Id */
-            receipt_id: string;
-            /** Checkpoint */
-            checkpoint: string;
-            /** Receipt Status */
-            receipt_status: string;
-            /** Path */
-            path: string;
-            /** Statement */
-            statement?: string | null;
-            admission: components["schemas"]["ClaimAdmission"];
-        };
-        /** AgentDetail */
-        AgentDetail: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Agent */
-            agent: string;
-            /** Packet */
-            packet: {
-                [key: string]: unknown;
-            };
-            /** Draft */
-            draft: {
-                [key: string]: unknown;
-            };
-            /** Handoff */
-            handoff: {
-                [key: string]: unknown;
-            } | null;
-            /** Handoff Hash */
-            handoff_hash: string | null;
-            /** Sessions */
-            sessions: {
-                [key: string]: unknown;
-            }[];
-        };
-        /** AgentSummary */
-        AgentSummary: {
-            /** Id */
-            id: string | null;
-            /**
-             * Agent
-             * @enum {string}
-             */
-            agent: "study" | "design" | "computation" | "report";
-            /** Title */
-            title: string;
-            /** Status */
-            status: string;
-            /** Summary */
-            summary: string;
-            /** Model Calls */
-            model_calls: number;
-            /** Model Limit */
-            model_limit: number;
-            /** Submissions */
-            submissions: number;
-            /** Handoff Id */
-            handoff_id: string | null;
-            /** Handoff Hash */
-            handoff_hash: string | null;
-            /** Dependencies */
-            dependencies: string[];
-            /** Input Tokens */
-            input_tokens: number;
-            /** Output Tokens */
-            output_tokens: number;
-            /** Elapsed Seconds */
-            elapsed_seconds: number;
-        };
-        /** AggregateContrast */
-        AggregateContrast: {
-            /**
-             * Terms
-             * @description An explicitly requested weighted average of named component effects. Nonnegative fixed weights sum to one; no empirical reweighting.
-             */
-            terms: components["schemas"]["EffectWeight"][];
-        };
         /** AnalysisBrief */
         AnalysisBrief: {
             /**
@@ -931,41 +642,6 @@ export interface components {
             optional_unknowns?: string[];
             source: components["schemas"]["SourceReference"];
         };
-        /** AnalysisReadiness */
-        AnalysisReadiness: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "needs_context" | "ready_with_assumptions" | "ready";
-            /** Question */
-            question: string;
-            /** Fingerprint */
-            fingerprint: string;
-            /** Context Hash */
-            context_hash: string;
-            /** Brief Hash */
-            brief_hash: string | null;
-            /**
-             * Dataset Version Id
-             * Format: uuid
-             */
-            dataset_version_id: string;
-            /** Context Revision Id */
-            context_revision_id: string | null;
-            /** Source Sha256 */
-            source_sha256: string | null;
-            /** Policy Version */
-            policy_version: string;
-            /** Checks */
-            checks: components["schemas"]["ReadinessCheck"][];
-            /** Missing */
-            missing: components["schemas"]["ReadinessCheck"][];
-            /** Uncertainties */
-            uncertainties: components["schemas"]["BriefClaim"][];
-            /** Optional Unknowns */
-            optional_unknowns: string[];
-        };
         /** AnalysisStep */
         AnalysisStep: {
             /** Id */
@@ -988,167 +664,6 @@ export interface components {
              */
             prerequisite_claims?: string[];
         };
-        /** AnalysisSummary */
-        AnalysisSummary: {
-            /**
-             * Read Only
-             * @default false
-             */
-            read_only: boolean;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Question */
-            question: string;
-            /** Status */
-            status: string;
-            /** Stage */
-            stage: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
-        /** AnalysisTaskView */
-        AnalysisTaskView: {
-            /** Id */
-            id: string;
-            /** Key */
-            key: string;
-            /** Checkpoint */
-            checkpoint: string;
-            /** Kind */
-            kind: string;
-            /** Reason */
-            reason: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "pending" | "running" | "accepted" | "rejected" | "blocked" | "failed" | "exhausted" | "expanded";
-            /** Budget Kind */
-            budget_kind: string;
-            /** Column Ids */
-            column_ids: string[];
-            /** Obligation Keys */
-            obligation_keys: string[];
-            /** Scope */
-            scope: {
-                [key: string]: unknown;
-            };
-            /** Dependency Receipt Ids */
-            dependency_receipt_ids: string[];
-            /** Input Hash */
-            input_hash: string;
-            /** Packet */
-            packet: {
-                [key: string]: unknown;
-            };
-            /** Allowance */
-            allowance: {
-                [key: string]: number;
-            };
-            /** Attempts */
-            attempts: components["schemas"]["CheckpointReceipt"][];
-            /** Attempt Details */
-            attempt_details: {
-                [key: string]: unknown;
-            }[];
-        };
-        /** AnalysisView */
-        AnalysisView: {
-            /**
-             * Read Only
-             * @default false
-             */
-            read_only: boolean;
-            /** Contract */
-            contract?: string | null;
-            frozen_context?: components["schemas"]["FrozenContextView"] | null;
-            authority?: components["schemas"]["AuthorityView"] | null;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Conversation Id
-             * Format: uuid
-             */
-            conversation_id: string;
-            /**
-             * Version Id
-             * Format: uuid
-             */
-            version_id: string;
-            /** Context Revision Id */
-            context_revision_id: string | null;
-            /** Question */
-            question: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "queued" | "running" | "awaiting_approval" | "succeeded" | "blocked" | "failed";
-            /** Stage */
-            stage: string;
-            /** Calls */
-            calls: number;
-            /** Budgets */
-            budgets: {
-                [key: string]: number;
-            };
-            frame: components["schemas"]["Frame"] | null;
-            snapshot: components["schemas"]["Snapshot"] | null;
-            /** Snapshot Hash */
-            snapshot_hash: string | null;
-            /** Programs */
-            programs: components["schemas"]["ProgramView"][];
-            /** Checkpoints */
-            checkpoints: components["schemas"]["CheckpointView"][];
-            /** Tasks */
-            tasks?: components["schemas"]["AnalysisTaskView"][];
-            /** Agents */
-            agents?: components["schemas"]["AgentSummary"][];
-            /** Outcome */
-            outcome?: ("unsupported" | "unidentified") | null;
-            /** Recovery Actions */
-            recovery_actions?: ("retry" | "approve" | "revise_program")[];
-            /** Shared Attempts */
-            shared_attempts?: components["schemas"]["SharedAttemptView"][];
-            /** Context */
-            context: {
-                [key: string]: unknown;
-            };
-            /** Diagnostics */
-            diagnostics: {
-                [key: string]: unknown;
-            }[];
-            /** Legacy Record */
-            legacy_record: {
-                [key: string]: unknown;
-            } | null;
-            result: components["schemas"]["Result"] | null;
-            /** Error */
-            error: string | null;
-            /** Retryable */
-            retryable: boolean;
-            /** Events */
-            events: components["schemas"]["EventView"][];
-            /**
-             * Trace Id
-             * Format: uuid
-             */
-            trace_id: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
         /** AnchoredWindow */
         AnchoredWindow: {
             /** Claim Id */
@@ -1167,12 +682,19 @@ export interface components {
              */
             roster_period_parameter?: string | null;
         };
-        /** ApproveAnalysis */
-        ApproveAnalysis: {
-            /** Snapshot Hash */
-            snapshot_hash: string;
-            /** Program Hash */
-            program_hash: string;
+        /** AppliedQuestion */
+        AppliedQuestion: {
+            /** Question */
+            question: string;
+            /** Outcome Columns */
+            outcome_columns?: string[];
+            /** Exposures */
+            exposures?: components["schemas"]["QuestionExposure"][];
+            /** @description Exact statement keys for outcome meaning, population and observation or assignment levels, and timing. Use any reviewed field that supplies the fact. */
+            evidence?: components["schemas"]["QuestionEvidence"];
+            /** Optional Unknowns */
+            optional_unknowns?: string[];
+            source: components["schemas"]["SourceReference"];
         };
         /** ArtifactDiscovery */
         ArtifactDiscovery: {
@@ -1226,25 +748,6 @@ export interface components {
              */
             created_at: string;
         };
-        /** AssignmentProcess */
-        AssignmentProcess: {
-            /** Id */
-            id: string;
-            /** Treatment Ids */
-            treatment_ids: string[];
-            /**
-             * Kind
-             * @description Temporal/factor structure, not identification or randomization. point means one factor at one occasion, including threshold assignment and fuzzy/noncompliant receipt. joint means a declared process assigning several factors together. Neither implies randomization or perfect compliance. absorbing_adoption means treatment starts and remains on; switching or dynamic_regime require unsupported regime capabilities. Use unknown only when this structure is unresolved.
-             * @enum {string}
-             */
-            kind: "point" | "joint" | "absorbing_adoption" | "switching" | "dynamic_regime" | "unknown";
-            unit: components["schemas"]["Claim"];
-            timing: components["schemas"]["Claim"];
-            mechanism: components["schemas"]["Claim"];
-            /** History Variables */
-            history_variables?: string[];
-            diagnostic_window?: components["schemas"]["DiagnosticWindow"] | null;
-        };
         /** AssignmentStructure */
         AssignmentStructure: {
             /**
@@ -1262,50 +765,6 @@ export interface components {
              * @description Minimum number of independent groups among comparison arms when established by frozen evidence.
              */
             least_groups_in_any_arm?: number | null;
-        };
-        /** Assumption */
-        Assumption: {
-            /**
-             * Id
-             * @description Bare ledger identity, e.g. no_interference. References use assumption:no_interference.
-             */
-            id: string;
-            /** Statement */
-            statement: string;
-            /** Rationale */
-            rationale: string;
-            /** Depends On */
-            depends_on?: string[];
-            /** Affects */
-            affects: string[];
-            /** Status */
-            status?: ("candidate" | "relied_upon" | "rejected") | null;
-            /** Required Obligation */
-            required_obligation?: string | null;
-            scope?: components["schemas"]["ClaimScope"] | null;
-            /** Original Proposal */
-            original_proposal?: {
-                [key: string]: unknown;
-            } | null;
-            /** Admission Reason */
-            admission_reason?: string | null;
-        };
-        /** AssumptionView */
-        AssumptionView: {
-            /** Receipt Id */
-            receipt_id: string;
-            /** Checkpoint */
-            checkpoint: string;
-            /** Receipt Status */
-            receipt_status: string;
-            entry: components["schemas"]["Assumption"];
-        };
-        /** AuthorityView */
-        AuthorityView: {
-            /** Claims */
-            claims?: components["schemas"]["AdmissionView"][];
-            /** Ledger */
-            ledger?: components["schemas"]["AssumptionView"][];
         };
         /** Body_upload_api_versions__version_id__context_sources_post */
         Body_upload_api_versions__version_id__context_sources_post: {
@@ -1344,32 +803,6 @@ export interface components {
              */
             source_keys?: string[];
         };
-        /** BriefDraft */
-        BriefDraft: {
-            /**
-             * Question
-             * @description The finalized user-request text used to launch the analysis. This is the only launch-question source.
-             * @default
-             */
-            question: string;
-            target?: components["schemas"]["BriefVariable"] | null;
-            /** Treatments */
-            treatments?: components["schemas"]["BriefTreatment"][];
-            comparison?: components["schemas"]["BriefClaim"];
-            population?: components["schemas"]["BriefClaim"];
-            unit?: components["schemas"]["BriefClaim"];
-            timing?: components["schemas"]["BriefClaim"];
-            /**
-             * Assumptions
-             * @description References to existing conditional, qualified or interpreted context statements. These do not supply missing essential meanings.
-             */
-            assumptions?: components["schemas"]["BriefClaim"][];
-            /**
-             * Optional Unknowns
-             * @description Focused unresolved optional questions, not asserted facts. Unknown optional scientific roles do not block preparation.
-             */
-            optional_unknowns?: string[];
-        };
         /** BriefTreatment */
         BriefTreatment: {
             /** Column Ids */
@@ -1387,81 +820,6 @@ export interface components {
             /** Column Ids */
             column_ids?: string[];
             meaning?: components["schemas"]["BriefClaim"];
-        };
-        /** CausalAccount */
-        CausalAccount: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "ready" | "needs_input" | "unidentified" | "unsupported";
-            /** Summary */
-            summary: string;
-            /** Citations */
-            citations?: string[];
-            /** Assumptions */
-            assumptions?: components["schemas"]["Assumption"][];
-            /** Unresolved */
-            unresolved?: string[];
-            /** Changes */
-            changes: string;
-            /** Permits */
-            permits: string;
-            /** Requested Keys */
-            requested_keys?: string[];
-            /**
-             * Widening Reason
-             * @default
-             */
-            widening_reason: string;
-            /** Nodes */
-            nodes?: components["schemas"]["CausalNode"][];
-            /** Edges */
-            edges?: components["schemas"]["CausalEdge"][];
-            /** Identification */
-            identification: string;
-            /** Threats */
-            threats?: string[];
-            /** Identifications */
-            identifications?: components["schemas"]["IdentificationClaim"][];
-            /** Relationships */
-            relationships?: components["schemas"]["RelationshipDisposition"][];
-        };
-        /** CausalEdge */
-        CausalEdge: {
-            /** Source */
-            source: string;
-            /** Target */
-            target: string;
-            /**
-             * Basis
-             * @enum {string}
-             */
-            basis: "supplied" | "deduced" | "assumption" | "unknown";
-            /** References */
-            references: string[];
-            /**
-             * Prerequisites
-             * @description Accepted decisions used as dependencies, separate from direct evidence or assumption authority.
-             */
-            prerequisites?: string[];
-            /** Explanation */
-            explanation: string;
-            admission?: components["schemas"]["ClaimAdmission"] | null;
-        };
-        /** CausalNode */
-        CausalNode: {
-            /** Id */
-            id: string;
-            /**
-             * Label
-             * @default
-             */
-            label: string;
-            /** Column Ids */
-            column_ids?: string[];
-            /** Roles */
-            roles?: string[];
         };
         /** CheckSpec */
         CheckSpec: {
@@ -1502,96 +860,6 @@ export interface components {
             /** On Inconclusive */
             on_inconclusive: string;
         };
-        /** CheckpointReceipt */
-        CheckpointReceipt: {
-            /**
-             * Complete
-             * @default true
-             */
-            complete: boolean;
-            /** Id */
-            id: string;
-            /** Checkpoint */
-            checkpoint: string;
-            /** Attempt */
-            attempt: number;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "accepted" | "blocked" | "rejected" | "failed" | "exhausted";
-            /** Input Hash */
-            input_hash: string;
-            /** Output Hash */
-            output_hash: string;
-            /** Input Refs */
-            input_refs: string[];
-            /** Prerequisite Ids */
-            prerequisite_ids: string[];
-            /** Offered */
-            offered: string[];
-            /** Retrieved */
-            retrieved: string[];
-            /** Cited */
-            cited: string[];
-            /** Checks */
-            checks: components["schemas"]["GateCheck"][];
-            /** Output */
-            output: {
-                [key: string]: unknown;
-            };
-            /** Assumptions */
-            assumptions: components["schemas"]["Assumption"][];
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /**
-             * Completed At
-             * Format: date-time
-             */
-            completed_at: string;
-            /** Budgets */
-            budgets: {
-                [key: string]: number;
-            };
-            /** Evidence Scope */
-            evidence_scope?: {
-                [key: string]: unknown;
-            } | null;
-            /** Trace Id */
-            trace_id?: string | null;
-            /** Trace Url */
-            trace_url?: string | null;
-        };
-        /** CheckpointView */
-        CheckpointView: {
-            /** Id */
-            id: string;
-            /** Title */
-            title: string;
-            /** Question */
-            question: string;
-            /**
-             * Phase
-             * @enum {string}
-             */
-            phase: "semantic" | "computation" | "execution" | "interpretation";
-            /** Prerequisites */
-            prerequisites: string[];
-            /** Tools */
-            tools: string[];
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "pending" | "running" | "accepted" | "blocked" | "rejected" | "failed" | "exhausted";
-            /** Attempts */
-            attempts: components["schemas"]["CheckpointReceipt"][];
-            /** Blocked By */
-            blocked_by: string[];
-        };
         /** Citation */
         Citation: {
             /**
@@ -1608,65 +876,6 @@ export interface components {
             /** Quote */
             quote: string;
         };
-        /** Claim */
-        Claim: {
-            /** Statement */
-            statement: string;
-            /**
-             * Basis
-             * @enum {string}
-             */
-            basis: "supplied" | "deduced" | "assumption" | "unknown";
-            /** References */
-            references?: string[];
-            /**
-             * Prerequisites
-             * @description Accepted decision references used as context or dependencies. These never supply factual or causal authority; references must still contain the required direct evidence or declared assumption.
-             */
-            prerequisites?: string[];
-            admission?: components["schemas"]["ClaimAdmission"] | null;
-        };
-        /** ClaimAdmission */
-        ClaimAdmission: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "admitted" | "candidate" | "rejected";
-            /**
-             * Authority
-             * @enum {string}
-             */
-            authority: "source" | "deduction" | "assumption" | "none";
-            /** Rule */
-            rule: string;
-            /** Predicate */
-            predicate: string;
-            /** Source Refs */
-            source_refs?: string[];
-            /** Sources */
-            sources?: components["schemas"]["SourceExcerpt"][];
-            scope: components["schemas"]["ClaimScope"];
-            /** Original Proposal */
-            original_proposal: {
-                [key: string]: unknown;
-            };
-            /** Reason */
-            reason: string;
-            /** Ledger Id */
-            ledger_id?: string | null;
-        };
-        /** ClaimScope */
-        ClaimScope: {
-            /** Variable Ids */
-            variable_ids?: string[];
-            /** Effect Ids */
-            effect_ids?: string[];
-            /** Treatment Ids */
-            treatment_ids?: string[];
-            /** Assignment Event Key */
-            assignment_event_key?: string | null;
-        };
         /** ClaimSpec */
         ClaimSpec: {
             /** Id */
@@ -1682,15 +891,6 @@ export interface components {
             evidence_keys?: string[];
             /** Depends On */
             depends_on?: string[];
-        };
-        /** CodeReview */
-        CodeReview: {
-            /** Accepted */
-            accepted: boolean;
-            /** Summary */
-            summary: string;
-            /** Issues */
-            issues?: string[];
         };
         /** CodingBlocker */
         CodingBlocker: {
@@ -1906,7 +1106,8 @@ export interface components {
             relationships?: {
                 [key: string]: components["schemas"]["Relationship"];
             };
-            analysis_brief?: components["schemas"]["AnalysisBrief"] | null;
+            /** Analysis Brief */
+            analysis_brief?: components["schemas"]["AppliedQuestion"] | components["schemas"]["AnalysisBrief"] | null;
         };
         /** ContextEdit */
         ContextEdit: {
@@ -1926,31 +1127,6 @@ export interface components {
              * @default
              */
             reason: string;
-        };
-        /** ContrastBinding */
-        ContrastBinding: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "static" | "group_time" | "discontinuity" | "aggregate" | "unsupported";
-            evidence: components["schemas"]["Claim"];
-            static?: components["schemas"]["StaticContrast"] | null;
-            group_time?: components["schemas"]["GroupTimeContrast"] | null;
-            discontinuity?: components["schemas"]["DiscontinuityContrast"] | null;
-            aggregate?: components["schemas"]["AggregateContrast"] | null;
-            /** @description Faithful description of an unimplemented history, adaptive regime or nonlinear contrast. Preserve it and return unsupported, never replace it with a static contrast. */
-            unsupported?: components["schemas"]["Claim"] | null;
-        };
-        /** ContrastTerm */
-        ContrastTerm: {
-            /** Weight */
-            weight: number;
-            /**
-             * Value Ids
-             * @description One exact value for every factor in this joint state. The list and signed weight are frozen, not empirical probabilities.
-             */
-            value_ids: string[];
         };
         /** ConversationDetail */
         ConversationDetail: {
@@ -2111,8 +1287,8 @@ export interface components {
         DatasetList: {
             /** Items */
             items: components["schemas"]["DatasetView"][];
-            /** Total */
-            total: number;
+            /** Has Next */
+            has_next: boolean;
             /** Page */
             page: number;
             /** Page Size */
@@ -2211,68 +1387,6 @@ export interface components {
             /** History */
             history: components["schemas"]["PolicySummary"][];
         };
-        /** DiagnosticWindow */
-        DiagnosticWindow: {
-            /** Unit Variable Id */
-            unit_variable_id: string;
-            /** Time Variable Id */
-            time_variable_id: string;
-            /** Cutoff */
-            cutoff: number;
-            /**
-             * Assignment Encoding
-             * @enum {string}
-             */
-            assignment_encoding: "indicator" | "group";
-            /**
-             * Assignment Variable Id
-             * @description Exact observed variable carrying treated/control codes, distinct from a selected cohort regime when appropriate. Required for fresh diagnostic windows, never inferred from a name or selected factor.
-             */
-            assignment_variable_id?: string | null;
-            /** Treated Values */
-            treated_values: string[];
-            /** Control Values */
-            control_values: string[];
-            /** Adoption Variable Id */
-            adoption_variable_id?: string | null;
-            /** Never Adoption Values */
-            never_adoption_values?: string[];
-            evidence: components["schemas"]["Claim"];
-            history_evidence: components["schemas"]["Claim"];
-        };
-        /** DiscontinuityContrast */
-        DiscontinuityContrast: {
-            /** Running Variable Id */
-            running_variable_id: string;
-            cutoff: components["schemas"]["TypedValue"];
-            /**
-             * Cutoff In
-             * @description Which side contains equality: above means >= cutoff; below means <= cutoff.
-             * @enum {string}
-             */
-            cutoff_in: "above" | "below";
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "above_minus_below" | "below_minus_above";
-            /**
-             * Estimand
-             * @description local_wald is the outcome jump divided by the receipt jump in the same direction. These computational components are not additional requested effects.
-             * @enum {string}
-             */
-            estimand: "outcome_jump" | "local_wald";
-            /**
-             * Treatment Value Ids
-             * @description Ordered [control, treated] levels on the selected factor. For fuzzy receipt these levels do not assert deterministic receipt at the cutoff.
-             */
-            treatment_value_ids: string[];
-            /**
-             * Assignment Value Ids
-             * @description Optional ordered [ineligible, eligible] levels on a distinct observed eligibility variable. Empty means eligibility is defined by the explicit threshold rule, not an observed assignment column.
-             */
-            assignment_value_ids?: string[];
-        };
         /**
          * EditStatement
          * @description Semantic inputs only. Identity, authorship and status are server assigned.
@@ -2327,51 +1441,6 @@ export interface components {
              */
             conflicts_with?: string[] | null;
         };
-        /** EffectPlan */
-        EffectPlan: {
-            /** Effect Id */
-            effect_id: string;
-            /** Estimator */
-            estimator: string;
-            /**
-             * Adjustment
-             * @description Identifying causal adjustment only. Copy exactly the accepted identification's adjustment set. Estimator regressors such as an RD running score, and operational unit/time keys, belong in the estimator specification and are not additional identifying adjustment variables.
-             */
-            adjustment?: string[];
-            /** Adjustment Reason */
-            adjustment_reason: string;
-            /** Inference */
-            inference: string;
-            /**
-             * Result Kind
-             * @description Use estimate for an ordinary point estimate with its confidence interval, including t/Welch, normal, robust or bootstrap intervals. Use confidence_set only for a prespecified nonstandard set-valued procedure that can produce an empty, disconnected or unbounded region, such as test inversion under weak identification; an ordinary confidence interval does not require it. Use estimate_without_inference for a prespecified justified point-only result, and structural_zero only for an exactly zero effect established by the accepted causal graph.
-             * @default estimate
-             * @enum {string}
-             */
-            result_kind: "estimate" | "structural_zero" | "confidence_set" | "estimate_without_inference";
-            /**
-             * Result Reason
-             * @default
-             */
-            result_reason: string;
-        };
-        /** EffectRequest */
-        EffectRequest: {
-            /** Id */
-            id: string;
-            /** Treatment Ids */
-            treatment_ids: string[];
-            contrast: components["schemas"]["Claim"];
-            /** Estimand */
-            estimand: string;
-            /**
-             * Priority
-             * @enum {string}
-             */
-            priority: "primary" | "secondary";
-            /** @description Historical records may omit this. Fresh analyses freeze a typed comparison separately from the factor and assignment process; exactly the payload named by kind is present. */
-            comparison?: components["schemas"]["ContrastBinding"] | null;
-        };
         /** EffectSpec */
         EffectSpec: {
             /** Id */
@@ -2397,37 +1466,10 @@ export interface components {
             trajectory_support?: components["schemas"]["TrajectorySupport"] | null;
             adjustment_support?: components["schemas"]["AdjustmentSupport"] | null;
         };
-        /** EffectWeight */
-        EffectWeight: {
-            /** Effect Id */
-            effect_id: string;
-            /** Weight */
-            weight: number;
-        };
         /** Error */
         Error: {
             /** Detail */
             detail: string;
-        };
-        /** EventView */
-        EventView: {
-            /** Sequence */
-            sequence: number;
-            /** Stage */
-            stage: string;
-            /** Kind */
-            kind: string;
-            /** Summary */
-            summary: string;
-            /** Detail */
-            detail: {
-                [key: string]: unknown;
-            };
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
         };
         /** EvidenceHit */
         EvidenceHit: {
@@ -2581,100 +1623,40 @@ export interface components {
             /** Needs */
             needs?: string[];
         };
-        /** Frame */
-        Frame: {
-            target: components["schemas"]["Target"];
-            treatments: components["schemas"]["Treatments"];
-            roles: components["schemas"]["Roles"];
-            causal: components["schemas"]["CausalAccount"];
-            /** Graph Hash */
-            graph_hash: string;
-        };
-        /** FrozenContextView */
-        FrozenContextView: {
+        /**
+         * HistoricalBrief
+         * @description Saved fixed-slot format. Current authoring uses QuestionSelection.
+         */
+        HistoricalBrief: {
             /**
-             * Dataset Version Id
-             * Format: uuid
+             * Question
+             * @description The finalized user-request text used to launch the analysis. This is the only launch-question source.
+             * @default
              */
-            dataset_version_id: string;
-            /** Source Sha256 */
-            source_sha256: string;
-            /** Context Revision Id */
-            context_revision_id: string | null;
-            /** Context Hash */
-            context_hash: string;
-            /** Question */
             question: string;
-            brief: components["schemas"]["AnalysisBrief"];
-            /** Readiness Fingerprint */
-            readiness_fingerprint: string;
-            /** Readiness */
-            readiness: {
-                [key: string]: unknown;
-            };
-            /** Policy Version */
-            policy_version: string;
-        };
-        /** GateCheck */
-        GateCheck: {
-            /** Rule */
-            rule: string;
+            target?: components["schemas"]["BriefVariable"] | null;
+            /** Treatments */
+            treatments?: components["schemas"]["BriefTreatment"][];
+            comparison?: components["schemas"]["BriefClaim"];
+            population?: components["schemas"]["BriefClaim"];
+            unit?: components["schemas"]["BriefClaim"];
+            timing?: components["schemas"]["BriefClaim"];
             /**
-             * Kind
-             * @enum {string}
+             * Assumptions
+             * @description References to existing conditional, qualified or interpreted context statements. These do not supply missing essential meanings.
              */
-            kind: "deterministic" | "semantic";
-            /** Passed */
-            passed: boolean;
-            /** Detail */
-            detail: string;
-        };
-        /** GroupTimeContrast */
-        GroupTimeContrast: {
-            /** Cohort Value Id */
-            cohort_value_id: string;
+            assumptions?: components["schemas"]["BriefClaim"][];
             /**
-             * Comparison Value Ids
-             * @description Exact comparison cohorts on the same cohort variable, including an explicitly coded never-treated cohort where requested. No inferred not-yet-treated selection.
+             * Optional Unknowns
+             * @description Focused unresolved optional questions, not asserted facts. Unknown optional scientific roles do not block preparation.
              */
-            comparison_value_ids: string[];
-            /** Time Variable Id */
-            time_variable_id: string;
-            /** @description Explicit adoption time on time_variable_id's numeric scale. Never infer it from the cohort label or numeric cohort code. */
-            adoption_period: components["schemas"]["TypedValue"];
-            period: components["schemas"]["TypedValue"];
-            baseline: components["schemas"]["TypedValue"];
+            optional_unknowns?: string[];
         };
         /** HistoricalHandoff */
         HistoricalHandoff: {
             policy: components["schemas"]["PolicyRecord"];
             /** Is Current */
             is_current: boolean;
-        };
-        /** IdentificationClaim */
-        IdentificationClaim: {
-            /** Effect Id */
-            effect_id: string;
-            /**
-             * Strategy
-             * @description aggregate is deterministic closure of the exact frozen weighted component effects, permitted only for a typed aggregate comparison. It adds no adjustment or new identification premises.
-             * @enum {string}
-             */
-            strategy: "backdoor" | "structural_zero" | "source_assignment" | "did" | "discontinuity" | "aggregate" | "other";
-            /** Adjustment */
-            adjustment?: string[];
-            evidence: components["schemas"]["Claim"];
-            /**
-             * Obligations
-             * @description Named identification obligations: did requires parallel_trends, no_anticipation, comparison_support; discontinuity requires cutoff_rule and continuity or local_randomization. Graph checks are conditional on the accepted causal account.
-             */
-            obligations?: components["schemas"]["IdentificationObligation"][];
-        };
-        /** IdentificationObligation */
-        IdentificationObligation: {
-            /** Name */
-            name: string;
-            claim: components["schemas"]["Claim"];
         };
         /** InferenceSpec */
         InferenceSpec: {
@@ -2703,17 +1685,6 @@ export interface components {
             test_calibration?: components["schemas"]["TestCalibration"] | null;
             /** @description Wald test or equal-tailed marginal interval on one fitted scale. The runner can report the fitted coefficients directly or exponentiate their limits and estimate, retaining tests on the fitted scale. */
             wald?: components["schemas"]["WaldArithmetic"] | null;
-        };
-        /** InputProjection */
-        InputProjection: {
-            /**
-             * Policy
-             * @default canonical_columns_v1
-             * @constant
-             */
-            policy: "canonical_columns_v1";
-            /** Columns */
-            columns: components["schemas"]["ColumnIdentity"][];
         };
         /** InventoryItem */
         InventoryItem: {
@@ -2817,29 +1788,6 @@ export interface components {
             /** Correctness */
             correctness: string;
         };
-        /** NumericalApiSite */
-        NumericalApiSite: {
-            /** Line */
-            line: number;
-            /** Api */
-            api: string;
-            /** Coverage */
-            coverage: number | null;
-            /** Expected */
-            expected: number | null;
-        };
-        /** NumericalApiVerification */
-        NumericalApiVerification: {
-            /** Sites */
-            sites: components["schemas"]["NumericalApiSite"][];
-            /**
-             * Target Data Access
-             * @constant
-             */
-            target_data_access: false;
-            /** Limitations */
-            limitations: string;
-        };
         /** OptimizationSpec */
         OptimizationSpec: {
             /** Objective */
@@ -2890,54 +1838,6 @@ export interface components {
              * @enum {string}
              */
             role: "participant" | "from" | "to" | "intermediate" | "condition";
-        };
-        /** Plan */
-        Plan: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "ready" | "needs_input" | "unidentified" | "unsupported";
-            /** Summary */
-            summary: string;
-            /** Citations */
-            citations?: string[];
-            /** Assumptions */
-            assumptions?: components["schemas"]["Assumption"][];
-            /** Unresolved */
-            unresolved?: string[];
-            /** Changes */
-            changes: string;
-            /** Permits */
-            permits: string;
-            /** Requested Keys */
-            requested_keys?: string[];
-            /**
-             * Widening Reason
-             * @default
-             */
-            widening_reason: string;
-            /** Effects */
-            effects?: components["schemas"]["EffectPlan"][];
-            /** Population */
-            population: string;
-            /** Missingness */
-            missingness: string;
-            /** Exclusions */
-            exclusions: string;
-            /** Multiplicity */
-            multiplicity: string;
-            /** Reporting */
-            reporting: string;
-            /** Diagnostics */
-            diagnostics?: string[];
-            /** Limitations */
-            limitations: string[];
-            /**
-             * Seed
-             * @default 1729
-             */
-            seed: number;
         };
         /** PolicyAggregate */
         PolicyAggregate: {
@@ -3056,20 +1956,6 @@ export interface components {
              */
             trace_id: string;
         };
-        /** PrepareAnalysis */
-        PrepareAnalysis: {
-            /**
-             * Submission Id
-             * Format: uuid
-             */
-            submission_id: string;
-            /** Question */
-            question?: string | null;
-            /** Expected Context Revision Id */
-            expected_context_revision_id: string | null;
-            /** Expected Readiness Fingerprint */
-            expected_readiness_fingerprint: string;
-        };
         /** PrepareInput */
         PrepareInput: {
             /**
@@ -3100,61 +1986,6 @@ export interface components {
             /** Page Size */
             page_size: number;
         };
-        /** Program */
-        Program: {
-            /** Code */
-            code: string;
-            /** Summary */
-            summary: string;
-        };
-        /** ProgramVerification */
-        ProgramVerification: {
-            numerical_api?: components["schemas"]["NumericalApiVerification"] | null;
-            /** Analyzer */
-            analyzer: string;
-            /** Version */
-            version: string;
-            /** Source Hash */
-            source_hash: string;
-            /** Rules */
-            rules: string[];
-            /** Passed */
-            passed: boolean;
-            /** Target Data Access */
-            target_data_access: boolean;
-            /** Limitations */
-            limitations: string;
-            /** Facts Writers Checked */
-            facts_writers_checked?: number | null;
-            /** Json Writers Unknown */
-            json_writers_unknown?: number | null;
-            /** Other Json Writers */
-            other_json_writers?: number | null;
-        };
-        /** ProgramView */
-        ProgramView: {
-            /** Revision */
-            revision: number;
-            /** Hash */
-            hash: string;
-            /** Science Hash */
-            science_hash: string;
-            /** Runtime Hash */
-            runtime_hash: string;
-            program: components["schemas"]["Program"];
-            review: components["schemas"]["CodeReview"];
-            verification?: components["schemas"]["ProgramVerification"] | null;
-            /** Diff */
-            diff: string;
-            /** Approved At */
-            approved_at?: string | null;
-            /** Rejected Reason */
-            rejected_reason?: string | null;
-            /** Execution */
-            execution?: {
-                [key: string]: unknown;
-            } | null;
-        };
         /** PublishedCheck */
         PublishedCheck: {
             /** Id */
@@ -3184,16 +2015,39 @@ export interface components {
             /** Cells */
             cells: components["schemas"]["ResultCell"][];
         };
-        /** ReadinessCheck */
-        ReadinessCheck: {
-            /** Field */
-            field: string;
-            /** Passed */
-            passed: boolean;
-            /** Detail */
-            detail: string;
+        /** QuestionEvidence */
+        QuestionEvidence: {
+            /** Outcome */
+            outcome?: string[];
+            /** Scope */
+            scope?: string[];
+            /** Timing */
+            timing?: string[];
+        };
+        /** QuestionExposure */
+        QuestionExposure: {
+            /** Column Ids */
+            column_ids?: string[];
+            /**
+             * Event Key
+             * @description Exact cited context statement for an intervention recorded as an event instead of a column.
+             */
+            event_key?: string | null;
             /** Source Keys */
             source_keys?: string[];
+        };
+        /** QuestionSelection */
+        QuestionSelection: {
+            /** Question */
+            question: string;
+            /** Outcome Columns */
+            outcome_columns?: string[];
+            /** Exposures */
+            exposures?: components["schemas"]["QuestionExposure"][];
+            /** @description Exact statement keys for outcome meaning, population and observation or assignment levels, and timing. Use any reviewed field that supplies the fact. */
+            evidence?: components["schemas"]["QuestionEvidence"];
+            /** Optional Unknowns */
+            optional_unknowns?: string[];
         };
         /** RecordSpan */
         RecordSpan: {
@@ -3203,15 +2057,6 @@ export interface components {
             end_byte: number;
             /** Text */
             text: string;
-        };
-        /** RejectAnalysis */
-        RejectAnalysis: {
-            /** Snapshot Hash */
-            snapshot_hash: string;
-            /** Program Hash */
-            program_hash: string;
-            /** Reason */
-            reason: string;
         };
         /** Relationship */
         Relationship: {
@@ -3277,34 +2122,6 @@ export interface components {
              */
             absence_scope: "direct_effect" | "any_pathway" | "unspecified";
         };
-        /** RelationshipDisposition */
-        RelationshipDisposition: {
-            /** Reference */
-            reference: string;
-            /** Effect Ids */
-            effect_ids: string[];
-            /**
-             * Disposition
-             * @enum {string}
-             */
-            disposition: "applicable" | "not_applicable" | "unresolved";
-            /**
-             * Source Id
-             * @default
-             */
-            source_id: string;
-            /**
-             * Target Id
-             * @default
-             */
-            target_id: string;
-            /**
-             * Scope
-             * @default
-             */
-            scope: string;
-            rationale: components["schemas"]["Claim"];
-        };
         /** Reply */
         Reply: {
             /** Text */
@@ -3320,8 +2137,8 @@ export interface components {
             numbers?: components["schemas"]["ReplyNumber"][];
             /** Context Edits */
             context_edits?: components["schemas"]["ContextEdit"][];
-            /** @description An unsaved proposed analysis brief. Only explicit Apply changes writes it atomically with context_edits. Supporting fields select exact context statement keys or edit:<index>; never copy factual claims or set readiness. */
-            analysis_brief?: components["schemas"]["BriefDraft"] | null;
+            /** Analysis Brief */
+            analysis_brief?: components["schemas"]["QuestionSelection"] | components["schemas"]["HistoricalBrief"] | null;
             /**
              * Proposal Passage
              * @default
@@ -3340,33 +2157,6 @@ export interface components {
              * @description The number exactly as written in the reply, including rounding.
              */
             value: number;
-        };
-        /** RequestedEffect */
-        RequestedEffect: {
-            /** Id */
-            id: string;
-            question: components["schemas"]["Claim"];
-            /**
-             * Priority
-             * @enum {string}
-             */
-            priority: "primary" | "secondary";
-        };
-        /** Result */
-        Result: {
-            report: components["schemas"]["Reply"];
-            /** Facts */
-            facts: {
-                [key: string]: number;
-            };
-            /** Filenames */
-            filenames: string[];
-            /** Execution Ok */
-            execution_ok: boolean;
-            /** Stdout */
-            stdout: string;
-            /** Stderr */
-            stderr: string;
         };
         /** ResultCell */
         ResultCell: {
@@ -3546,86 +2336,6 @@ export interface components {
             sources: {
                 [key: string]: components["schemas"]["SourceView"];
             };
-        };
-        /** RoleAssignment */
-        RoleAssignment: {
-            variable: components["schemas"]["Variable"];
-            /**
-             * Roles
-             * @description Scientific roles relative to the requested effects. irrelevant means no applicable scientific role, not merely excluded from the adjustment set. A pre_outcome, confounder, modifier or other scientific role still requires explicit scope even when also marked irrelevant or not adjusted for.
-             */
-            roles: ("confounder" | "mediator" | "collider" | "effect_modifier" | "identifier" | "time" | "instrument" | "running_variable" | "selection" | "pre_outcome" | "irrelevant" | "unknown")[];
-            /**
-             * Timing
-             * @enum {string}
-             */
-            timing: "before_treatment" | "at_treatment" | "after_treatment" | "unknown";
-            account: components["schemas"]["Claim"];
-            timing_evidence: components["schemas"]["Claim"];
-            /**
-             * Outcome Proxy
-             * @description Harness-owned lineage classification. Return null; the harness derives it from sourced lineage and accepted timing.
-             */
-            outcome_proxy?: boolean | null;
-            proxy_evidence?: components["schemas"]["Claim"] | null;
-            /** Reason */
-            reason: string;
-            /**
-             * Effect Ids
-             * @description Exact requested effects to which this role applies. Required for every scientific role or operational use, including relevant variables intentionally excluded from adjustment.
-             */
-            effect_ids?: string[];
-            /**
-             * Treatment Ids
-             * @description Exact accepted treatment identities whose events define this role and timing. Required for every scientific role or operational use; irrelevant does not cancel another role's scope.
-             */
-            treatment_ids?: string[];
-            /**
-             * Time Scope
-             * @description Explicit measurement/reference window relative to the selected treatment_ids. Required for scientific roles and operational uses. A timing label alone does not identify the measurement window; irrelevant does not mean merely unadjusted.
-             * @default
-             */
-            time_scope: string;
-            /** Operational Use */
-            operational_use?: ("unit_key" | "time_key" | "cluster_key" | "assignment_key")[];
-            /**
-             * Assignment Event Key
-             * @description Harness-owned canonical assignment-event identity for this role receipt. Models do not author this field; historical records may omit it.
-             */
-            assignment_event_key?: string | null;
-            /** Proposed Roles */
-            proposed_roles?: string[] | null;
-            /** Coverage Status */
-            coverage_status?: ("assessed" | "unresolved") | null;
-        };
-        /** Roles */
-        Roles: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "ready" | "needs_input" | "unidentified" | "unsupported";
-            /** Summary */
-            summary: string;
-            /** Citations */
-            citations?: string[];
-            /** Assumptions */
-            assumptions?: components["schemas"]["Assumption"][];
-            /** Unresolved */
-            unresolved?: string[];
-            /** Changes */
-            changes: string;
-            /** Permits */
-            permits: string;
-            /** Requested Keys */
-            requested_keys?: string[];
-            /**
-             * Widening Reason
-             * @default
-             */
-            widening_reason: string;
-            /** Assignments */
-            assignments?: components["schemas"]["RoleAssignment"][];
         };
         /** RunArtifactLocator */
         RunArtifactLocator: {
@@ -3818,7 +2528,7 @@ export interface components {
              * @default false
              */
             leave_remaining_unresolved: boolean;
-            analysis_brief?: components["schemas"]["BriefDraft"] | null;
+            analysis_brief?: components["schemas"]["QuestionSelection"] | null;
         };
         /** ScientificPolicy */
         ScientificPolicy: {
@@ -3884,125 +2594,6 @@ export interface components {
              */
             mode: "chat" | "context";
         };
-        /** SharedAttemptDetail */
-        SharedAttemptDetail: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Key */
-            key: string;
-            /** Logical Key */
-            logical_key: string;
-            /** Obligation Key */
-            obligation_key: string | null;
-            /** Number */
-            number: number;
-            /**
-             * Status
-             * @description Provider invocation state. Accepted means a typed proposal was received, not that a scientific gate accepted it.
-             * @enum {string}
-             */
-            status: "reserved" | "accepted" | "rejected" | "failed" | "uncertain" | "blocked" | "exhausted" | "expanded";
-            /** Input Hash */
-            input_hash: string;
-            /** Request Hash */
-            request_hash: string | null;
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /** Completed At */
-            completed_at: string | null;
-            /** Metrics */
-            metrics: {
-                [key: string]: unknown;
-            };
-            /** Has Request */
-            has_request: boolean;
-            /** Has Raw Output */
-            has_raw_output: boolean;
-            /** Has Proposal */
-            has_proposal: boolean;
-            /** Request */
-            request: {
-                [key: string]: unknown;
-            } | null;
-            /** Proposal */
-            proposal: {
-                [key: string]: unknown;
-            } | null;
-            /** Raw Output */
-            raw_output: string | null;
-        };
-        /** SharedAttemptView */
-        SharedAttemptView: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Key */
-            key: string;
-            /** Logical Key */
-            logical_key: string;
-            /** Obligation Key */
-            obligation_key: string | null;
-            /** Number */
-            number: number;
-            /**
-             * Status
-             * @description Provider invocation state. Accepted means a typed proposal was received, not that a scientific gate accepted it.
-             * @enum {string}
-             */
-            status: "reserved" | "accepted" | "rejected" | "failed" | "uncertain" | "blocked" | "exhausted" | "expanded";
-            /** Input Hash */
-            input_hash: string;
-            /** Request Hash */
-            request_hash: string | null;
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /** Completed At */
-            completed_at: string | null;
-            /** Metrics */
-            metrics: {
-                [key: string]: unknown;
-            };
-            /** Has Request */
-            has_request: boolean;
-            /** Has Raw Output */
-            has_raw_output: boolean;
-            /** Has Proposal */
-            has_proposal: boolean;
-        };
-        /** Snapshot */
-        Snapshot: {
-            /**
-             * Version Id
-             * Format: uuid
-             */
-            version_id: string;
-            /** Context Revision Id */
-            context_revision_id: string | null;
-            /** Source Sha256 */
-            source_sha256: string;
-            /** Context Hash */
-            context_hash: string;
-            /** Question */
-            question: string;
-            frame: components["schemas"]["Frame"];
-            plan: components["schemas"]["Plan"];
-            /** Diagnostic Refs */
-            diagnostic_refs: string[];
-            /** Prior Exposure */
-            prior_exposure: string;
-            input_projection?: components["schemas"]["InputProjection"] | null;
-        };
         /** SolutionIdentification */
         SolutionIdentification: {
             /**
@@ -4063,32 +2654,6 @@ export interface components {
             divisor?: string | null;
             /** Rationale */
             rationale: string;
-        };
-        /** SourceExcerpt */
-        SourceExcerpt: {
-            /** Reference */
-            reference: string;
-            /** Statement */
-            statement: string;
-            /**
-             * Qualifications
-             * @default
-             */
-            qualifications: string;
-            /**
-             * Conditions
-             * @default
-             */
-            conditions: string;
-            /**
-             * Timing
-             * @default
-             */
-            timing: string;
-            /** Basis */
-            basis: string;
-            /** Status */
-            status: string;
         };
         /** SourceReference */
         SourceReference: {
@@ -4225,14 +2790,6 @@ export interface components {
              */
             conflicts_with?: string[] | null;
         };
-        /** StaticContrast */
-        StaticContrast: {
-            /**
-             * Terms
-             * @description Ordered signed linear contrast over explicit complete states. Weights sum to zero. Averaging over another factor requires its explicit states and declared weights, never inferred independence.
-             */
-            terms: components["schemas"]["ContrastTerm"][];
-        };
         /** StepInput */
         StepInput: {
             /** Name */
@@ -4266,48 +2823,6 @@ export interface components {
              * @description Exact DataFrame headers independently selectable by a later step.
              */
             selectable_columns?: string[] | null;
-        };
-        /** Target */
-        Target: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "ready" | "needs_input" | "unidentified" | "unsupported";
-            /** Summary */
-            summary: string;
-            /** Citations */
-            citations?: string[];
-            /** Assumptions */
-            assumptions?: components["schemas"]["Assumption"][];
-            /** Unresolved */
-            unresolved?: string[];
-            /** Changes */
-            changes: string;
-            /** Permits */
-            permits: string;
-            /** Requested Keys */
-            requested_keys?: string[];
-            /**
-             * Widening Reason
-             * @default
-             */
-            widening_reason: string;
-            outcome?: components["schemas"]["Variable"] | null;
-            measurement?: components["schemas"]["Claim"] | null;
-            population?: components["schemas"]["Claim"] | null;
-            unit?: components["schemas"]["Claim"] | null;
-            timing?: components["schemas"]["Claim"] | null;
-            /**
-             * Effect Question
-             * @default
-             */
-            effect_question: string;
-            /**
-             * Requested Effects
-             * @description The effects requested by the supplied question, each with its stable identity and priority. Freeze these before binding treatment variables. Auxiliary computations such as a ratio's numerator or denominator are not additional effects unless separately requested as effects.
-             */
-            requested_effects?: components["schemas"]["RequestedEffect"][];
         };
         /** TestCalibration */
         TestCalibration: {
@@ -4346,72 +2861,6 @@ export interface components {
              * @description Claim about focal exposure or anticipation altering the observations treated as baseline.
              */
             pre_intervention_exposure_claim?: string | null;
-        };
-        /** Treatment */
-        Treatment: {
-            variable: components["schemas"]["Variable"];
-            change: components["schemas"]["Claim"];
-            timing: components["schemas"]["Claim"];
-            /** @description Historical per-factor account. New analyses describe assignment once in assignments[]. */
-            assignment?: components["schemas"]["Claim"] | null;
-            /** Properties */
-            properties?: components["schemas"]["Claim"][];
-        };
-        /** TreatmentValue */
-        TreatmentValue: {
-            /**
-             * Id
-             * @description Proposal-local value identity. The harness binds it canonically to variable_id and the typed literal.
-             */
-            id: string;
-            /**
-             * Variable Id
-             * @description Exact selected factor or offered cohort/eligibility variable. Metadata variables remain separate from intervention factors.
-             */
-            variable_id: string;
-            value: components["schemas"]["TypedValue"];
-            meaning: components["schemas"]["Claim"];
-        };
-        /** Treatments */
-        Treatments: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "ready" | "needs_input" | "unidentified" | "unsupported";
-            /** Summary */
-            summary: string;
-            /** Citations */
-            citations?: string[];
-            /** Assumptions */
-            assumptions?: components["schemas"]["Assumption"][];
-            /** Unresolved */
-            unresolved?: string[];
-            /** Changes */
-            changes: string;
-            /** Permits */
-            permits: string;
-            /** Requested Keys */
-            requested_keys?: string[];
-            /**
-             * Widening Reason
-             * @default
-             */
-            widening_reason: string;
-            /**
-             * Treatments
-             * @description Intervention variables/factors, NOT treatment arms or levels. One binary or categorical column is one Treatment. Its values belong in values[] and the requested comparisons in effects[].comparison.
-             */
-            treatments?: components["schemas"]["Treatment"][];
-            /** Effects */
-            effects?: components["schemas"]["EffectRequest"][];
-            /** Assignments */
-            assignments?: components["schemas"]["AssignmentProcess"][];
-            /**
-             * Values
-             * @description Source-qualified typed value registry shared across comparisons. Contains no inferred or data-discovered levels. Historical records may omit it.
-             */
-            values?: components["schemas"]["TreatmentValue"][];
         };
         /** TurnView */
         TurnView: {
@@ -4461,19 +2910,6 @@ export interface components {
             /** Applied Revision Id */
             applied_revision_id?: string | null;
         };
-        /** TypedValue */
-        TypedValue: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "text" | "number" | "boolean";
-            /**
-             * Literal
-             * @description Exact source representation. Text '1' differs from number '1'. Numbers must be finite decimal literals; booleans use true or false. Never discover levels from target outcomes.
-             */
-            literal: string;
-        };
         /** UnitSpec */
         UnitSpec: {
             /** Assignment */
@@ -4495,22 +2931,6 @@ export interface components {
             id: string;
             /** Email */
             email: string;
-        };
-        /** Variable */
-        Variable: {
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            /** Column Ids */
-            column_ids: string[];
-            meaning: components["schemas"]["Claim"];
-            /**
-             * Derivation
-             * @description Empty for a directly observed column. Otherwise the exact transformation, not a description such as 'directly observed'.
-             * @default
-             */
-            derivation: string;
         };
         /** VerificationCheck */
         VerificationCheck: {
@@ -4625,6 +3045,8 @@ export interface components {
             version_id: string;
             /** Current Revision Id */
             current_revision_id: string | null;
+            /** Current Source Ids */
+            current_source_ids: string[];
             /** Sources */
             sources: components["schemas"]["SourceView"][];
             /** Revisions */
@@ -6872,1137 +5294,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    readiness_api_conversations__conversation_id__analysis_readiness_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                conversation_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisReadiness"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    list_analyses_api_conversations__conversation_id__analyses_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                conversation_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisSummary"][];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    prepare_api_conversations__conversation_id__analyses_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                conversation_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PrepareAnalysis"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisView"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    read_api_analyses__run_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisView"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    agent_detail_api_analyses__run_id__agents__agent_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentDetail"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    approve_api_analyses__run_id__approve_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApproveAnalysis"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisView"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    retry_api_analyses__run_id__retry_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisView"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    reject_api_analyses__run_id__reject_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RejectAnalysis"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisView"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    revise_program_api_analyses__run_id__revise_program_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RejectAnalysis"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisView"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    stream_api_analyses__run_id__events_get: {
-        parameters: {
-            query?: {
-                after?: number;
-            };
-            header?: {
-                "last-event-id"?: string | null;
-            };
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    artifact_api_analyses__run_id__files__filename__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-                filename: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    checkpoint_input_api_analyses__run_id__checkpoints__receipt_id__input_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-                receipt_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    provider_attempt_api_analyses__run_id__provider_attempts__attempt_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-                attempt_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SharedAttemptDetail"];
                 };
             };
             /** @description Unauthorized */

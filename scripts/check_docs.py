@@ -15,13 +15,17 @@ CURRENT_MANUAL = (
     "README.md",
     "docs/README.md",
     "docs/application.md",
+    "docs/engineering-decisions.md",
     "docs/user-guide.md",
     "docs/architecture.md",
     "docs/component-contracts.md",
     "docs/data-model.md",
     "docs/context-slice.md",
     "docs/chat-slice.md",
-    "docs/analysis-slice.md",
+    "docs/analysis-run-evidence.md",
+    "docs/experiment-capability.md",
+    "docs/experiment-design-handoff.md",
+    "docs/experiment-live-results.md",
     "docs/api-reference.md",
     "docs/operations.md",
     "docs/security.md",
@@ -78,7 +82,6 @@ def main() -> int:
 
     # Import contracts only. OpenAPI generation does not connect to PostgreSQL.
     sys.path.insert(0, str(ROOT))
-    from backend.analysis.agent_store import LIMITS
     from backend.main import app
     from backend.models import Base
 
@@ -99,18 +102,13 @@ def main() -> int:
     for table in Base.metadata.tables:
         if f"| `{table}` |" not in data_text:
             failures.append(f"Domain table missing from manual: {table}")
-    analysis_text = (ROOT / "docs/analysis-slice.md").read_text()
-    for agent in LIMITS:
-        if f"| `{agent}` |" not in analysis_text:
-            failures.append(f"Agent missing from manual: {agent}")
 
     if failures:
         print("\n".join(failures))
         return 1
     print(
         f"Documentation checks passed: {len(documents)} Markdown files, {link_count} local links, "
-        f"{len(expected_operations)} API operations, {len(Base.metadata.tables)} domain tables, "
-        f"{len(LIMITS)} agents."
+        f"{len(expected_operations)} API operations, {len(Base.metadata.tables)} domain tables."
     )
     print("Language conformity and technical correctness require separate review.")
     return 0

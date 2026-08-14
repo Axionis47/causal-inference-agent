@@ -2,10 +2,12 @@ import { test, expect } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const fixture = resolve(
-  import.meta.dirname,
-  "../../.runtime/separation-chat-acceptance.json",
-);
+const fixture =
+  process.env.E2E_CHAT_NAVIGATION_FIXTURE ??
+  resolve(
+    import.meta.dirname,
+    "../../.runtime/separation-chat-acceptance.json",
+  );
 const record = existsSync(fixture)
   ? JSON.parse(readFileSync(fixture, "utf8"))
   : null;
@@ -107,60 +109,4 @@ test("workspace switching preserves drafts and context returns to the same saved
       nav.getByRole("link", { name: "Chat", exact: true }),
     ).toBeVisible();
   }
-});
-
-test("analysis deep links keep diagnostic failures behind technical details", async ({
-  page,
-}) => {
-  const analysisId = "21047ae3-4f67-5e41-956b-fbd4c2546702";
-  const response = await page.request.get(`/api/analyses/${analysisId}`);
-  test.skip(
-    response.status() === 404,
-    "The preserved contract-19 failure fixture is not present.",
-  );
-  expect(response.ok()).toBe(true);
-  const before = await response.json();
-  await page.goto(
-    `/datasets/${before.dataset_id}/chat/${before.version_id}?conversation=${before.conversation_id}&analysis=${analysisId}`,
-  );
-  await expect(
-    page.getByText("Analysis interrupted", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Resume saved work", exact: true }),
-  ).toBeHidden();
-  await expect(
-    page.getByText(/This analysis uses a historical contract and is read-only/),
-  ).toBeVisible();
-  const checkpoints = page.getByRole("heading", {
-    name: "Scientific checkpoints",
-    exact: true,
-  });
-  await expect(checkpoints).toBeHidden();
-  await expect(
-    page.getByRole("heading", {
-      name: "Shared provider attempts",
-      exact: true,
-    }),
-  ).toBeHidden();
-  await page.getByText("Technical details", { exact: true }).click();
-  await expect(checkpoints).toBeVisible();
-  await page
-    .getByRole("button", {
-      name: "03 Establish treatments failed",
-      exact: true,
-    })
-    .click();
-  await expect(
-    page.getByRole("region", {
-      name: "Establish treatments inspector",
-      exact: true,
-    }),
-  ).toContainText("Analysis interrupted (ClientError)");
-  await page.getByText("Technical details", { exact: true }).click();
-  await expect(checkpoints).toBeHidden();
-  const after = await (
-    await page.request.get(`/api/analyses/${analysisId}`)
-  ).json();
-  expect(after).toEqual(before);
 });

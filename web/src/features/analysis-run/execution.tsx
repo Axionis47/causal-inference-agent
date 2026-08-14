@@ -58,7 +58,6 @@ export function ExecutionStatus({
           params={{ datasetId, versionId }}
           search={{
             conversation,
-            view: "chat",
             result: { run: runId, id: artifact.id, version: artifact.version },
           }}
         >

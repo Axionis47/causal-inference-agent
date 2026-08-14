@@ -3,9 +3,7 @@
 Six views of the running local application, with real backend responses and saved work.
 Each image uses a 1440 × 1000 browser viewport. Click an image for full size.
 
-This synthetic program-offer study contains no real participant records.
-Its supplied study account and conditional assumptions are retained throughout the workflow.
-The descriptive chart and the approved causal analysis are separate saved computations.
+The first five views use a synthetic program-offer study. The final view uses the [example CSV](../examples/sample.csv) to show a saved launch before Design has finished.
 
 ## 1. Inspect a saved dataset
 
@@ -45,13 +43,10 @@ The saved descriptive chart shows observed group means and counts. Reuse the art
 Inspect the method, limitations, computed facts, and files from the same saved computation.
 Downloads preserve the program and numerical evidence behind the chart.
 
-## 6. Inspect completed analysis
+## 6. Reopen an Analysis Run
 
-[![Completed synthetic analysis with its estimate, confidence interval, interpretation limits, chart, and downloadable results.](images/06-analysis-results.png)](images/06-analysis-results.png)
+[![Analysis Runs showing the applied question, saved run, pinned inputs and queued Design stage.](images/06-analysis-run.png)](images/06-analysis-run.png)
 
-The completed analysis uses the exact approved program and frozen study specification.
-Open applied inputs, assumptions, program history, or agent receipts when needed. Discuss results through their saved analysis link.
+The upper panel shows the question currently applied to the conversation. The inspector below it shows the exact question and versions saved at launch. Design is queued in this example. No estimate has been published.
 
-[Results procedure](user-guide.md#inspect-and-discuss-results).
-
-[Return to the project overview](../README.md).
+[Analysis procedure](user-guide.md#start-and-inspect-analysis) · [Return to the project overview](../README.md)

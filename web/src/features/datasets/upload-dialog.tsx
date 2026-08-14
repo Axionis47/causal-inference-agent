@@ -5,7 +5,14 @@ import { z } from "zod";
 import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Upload, FileUp, LoaderCircle } from "lucide-react";
-import { client, queryClient, errorMessage, fileSize } from "@/lib/api/client";
+import {
+  api,
+  client,
+  datasetQuery,
+  queryClient,
+  errorMessage,
+  fileSize,
+} from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,10 +29,7 @@ const schema = z.object({
   title: z.string().trim().min(1, "Give the dataset a title.").max(200),
   file: z
     .instanceof(File, { error: "Choose a CSV file." })
-    .refine(
-      (file) => file.size > 0 && file.size <= 10 * 1024 * 1024,
-      "Choose a nonempty file up to 10 MB.",
-    )
+    .refine((file) => file.size > 0, "Choose a nonempty CSV file.")
     .refine(
       (file) => file.name.toLowerCase().endsWith(".csv"),
       "Choose a .csv file.",
@@ -56,10 +60,10 @@ function UploadForm({ close }: { close: () => void }) {
       };
       const result = await client.POST("/api/datasets", {
         body,
-        bodySerializer: () => {
+        bodySerializer: (fields) => {
           const multipart = new FormData();
-          multipart.set("title", title);
-          multipart.set("submission_id", body.submission_id);
+          multipart.set("title", fields.title);
+          multipart.set("submission_id", fields.submission_id);
           multipart.set("file", file);
           return multipart;
         },
@@ -67,12 +71,14 @@ function UploadForm({ close }: { close: () => void }) {
       if (result.error) throw new Error(errorMessage(result.error));
       return result.data;
     },
-    onSuccess: async (dataset) => {
-      await queryClient.invalidateQueries({
-        queryKey: ["get", "/api/datasets"],
+    onSuccess: (dataset) => {
+      queryClient.setQueryData(datasetQuery(dataset.id).queryKey, dataset);
+      void queryClient.invalidateQueries({
+        queryKey: api.queryOptions("get", "/api/datasets").queryKey,
+        refetchType: "none",
       });
       close();
-      await navigate({
+      void navigate({
         to: "/datasets/$datasetId",
         params: { datasetId: dataset.id },
         search: { page: 1 },
@@ -143,7 +149,7 @@ function UploadForm({ close }: { close: () => void }) {
                   id="file-help"
                   className="text-[10px] text-muted-foreground"
                 >
-                  UTF-8 CSV · up to 10 MB
+                  UTF-8 CSV
                 </span>
                 {field.value ? (
                   <span className="text-[10px]">
@@ -188,14 +194,14 @@ function UploadForm({ close }: { close: () => void }) {
   );
 }
 
-export function UploadDialog({ label = "Upload CSV" }: { label?: string }) {
+export function UploadDialog() {
   const [open, setOpen] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button>
           <Upload size={14} aria-hidden="true" />
-          {label}
+          Upload CSV
         </Button>
       </DialogTrigger>
       {open ? <UploadForm close={() => setOpen(false)} /> : null}

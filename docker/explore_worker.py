@@ -34,6 +34,7 @@ def runtime_manifest():
         "architecture": platform.machine(),
         "interpreter_sha256": hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest(),
         "sources": {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sources},
+        "gated_execution": 1,
         "packages": sorted(
             [
                 {
@@ -100,7 +101,7 @@ def execute(job, runtime_hash):
         os.chown(path, 20000, 20000)
     timeout = min(60, max(0.1, float(spec["timeout"])))
     proc = subprocess.Popen(
-        ["python", "-I", "/opt/worker/isolation.py", str(work), str(inputs)],
+        ["python", "-I", "/opt/worker/isolation.py"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -157,6 +158,23 @@ def execute(job, runtime_hash):
     }
 
 
+def queued_jobs():
+    """Inspect the spool while producers publish and remove directories concurrently."""
+    for job in sorted(QUEUE.iterdir()):
+        try:
+            metadata = job.lstat()
+            if not stat.S_ISDIR(metadata.st_mode):
+                continue
+            if time.time() - metadata.st_mtime > 900:
+                shutil.rmtree(job)
+                continue
+        except FileNotFoundError:
+            # A producer can rename .preparing between enumeration and stat.
+            continue
+        if (job / "ready").exists() and not (job / "result.json").exists():
+            yield job
+
+
 def main():
     if not Path("/.dockerenv").exists():
         raise RuntimeError("This launcher only runs inside Docker")
@@ -192,19 +210,7 @@ def main():
 
     threading.Thread(target=heartbeat, daemon=True).start()
     while True:
-        for job in sorted(QUEUE.iterdir()):
-            try:
-                info = job.lstat()
-                if not stat.S_ISDIR(info.st_mode):
-                    continue
-                if time.time() - info.st_mtime > 900:
-                    shutil.rmtree(job)
-                    continue
-            except FileNotFoundError:
-                # The submitter atomically renames a staged request on publication.
-                continue
-            if not (job / "ready").exists() or (job / "result.json").exists():
-                continue
+        for job in queued_jobs():
             request_hash = None
             try:
                 spec = json.loads((job / "request.json").read_text())

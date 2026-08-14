@@ -28,6 +28,12 @@ export const queryClient = new QueryClient({
 });
 export type Dataset = components["schemas"]["DatasetView"];
 
+export function datasetQuery(datasetId: string) {
+  return api.queryOptions("get", "/api/datasets/{dataset_id}", {
+    params: { path: { dataset_id: datasetId } },
+  });
+}
+
 export function errorMessage(error: unknown): string {
   if (
     error &&

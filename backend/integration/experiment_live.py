@@ -35,12 +35,12 @@ from backend.db import engine
 from backend.execution import runner
 from backend.integration import experiment_live_runtime as runtime
 from backend.integration.analysis_run import ExperimentTransaction
+from backend.integration.context import revision_questions
+from backend.integration.datasets import dataset_reader
 from backend.integration.experiment_delivery import enqueue_live
 from backend.integration.experiment_design import fixed_environment
 from backend.integration.experiment_design_store import ExperimentDesignStore
 from backend.models import (
-    ContextRevision,
-    DatasetVersion,
     ExperimentArtifact,
     ExperimentCandidate,
     ExperimentCoding,
@@ -205,10 +205,11 @@ def _admit(identity: UUID) -> tuple[LiveGrant, PolicyRecord, runtime.Dispatch, P
             _require_current_design(handoff, current.checkpoint)
         if runner.ready()["runtime_hash"] != current.receipt.runtime_sha256:
             raise LiveRejected("verification_runtime_stale", "The runtime no longer matches the independent verification receipt.")
-        version = db.get(DatasetVersion, current.run.version_id)
+        datasets = dataset_reader(db)
+        version = datasets.find_bound_version(current.run.version_id)
         assert version is not None
         try:
-            raw = transaction.storage.read(version.storage_key, current.run.dataset_sha256)
+            raw = datasets.read_bound_csv(version.id, current.run.dataset_sha256)
             projection: Projection | BoundTable
             if isinstance(dispatch, runtime.ProgramDispatch):
                 projection = project_program_input(raw, frozen, current.policy.scientific_policy)
@@ -437,11 +438,9 @@ def revoke(db: Session, run: RunRecord) -> ExecutionView:
 def discover(transaction: ExperimentTransaction, owner: UUID, conversation: UUID, offset: int) -> ArtifactDiscovery:
     transaction.conversation(owner, conversation)
     page_size = 20
-    title = ContextRevision.content["analysis_brief"]["question"].astext
     rows = list(transaction.db.execute(
-        select(ExperimentArtifact, title)
+        select(ExperimentArtifact, ExperimentRun.context_revision_id)
         .join(ExperimentRun, ExperimentRun.id == ExperimentArtifact.run_id)
-        .join(ContextRevision, ContextRevision.id == ExperimentRun.context_revision_id)
         .outerjoin(ExperimentLiveRevocation, ExperimentLiveRevocation.run_id == ExperimentRun.id)
         .where(
             ExperimentRun.owner_id == owner, ExperimentRun.conversation_id == conversation,
@@ -450,10 +449,12 @@ def discover(transaction: ExperimentTransaction, owner: UUID, conversation: UUID
         .order_by(ExperimentArtifact.published_at.desc(), ExperimentArtifact.id)
         .offset(offset).limit(page_size + 1)
     ))
+    page = rows[:page_size]
+    questions = revision_questions(transaction.db, {revision for _, revision in page})
     return ArtifactDiscovery(
         artifacts=[
-            RunArtifactLocator(**_locator(artifact).model_dump(), run_id=artifact.run_id, title=question)
-            for artifact, question in rows[:page_size]
+            RunArtifactLocator(**_locator(artifact).model_dump(), run_id=artifact.run_id, title=questions[revision])
+            for artifact, revision in page
         ],
         next_offset=offset + page_size if len(rows) > page_size else None,
     )

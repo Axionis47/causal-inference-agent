@@ -1,17 +1,19 @@
 import { test, expect } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const records = JSON.parse(
-  readFileSync(
-    resolve(import.meta.dirname, "../../.runtime/context-acceptance.json"),
-    "utf8",
-  ),
-);
+const fixture =
+  process.env.E2E_CONTEXT_MANIFEST ??
+  resolve(import.meta.dirname, "../../.runtime/context-acceptance.json");
+const records = existsSync(fixture)
+  ? JSON.parse(readFileSync(fixture, "utf8"))
+  : [];
 const record = records.find(
   (r: { title: string }) => r.title === "Students Performance",
 );
-const root = `/datasets/${record.dataset.id}/context/${record.dataset.version.id}`;
+const root =
+  record &&
+  `/datasets/${record.dataset.id}/context/${record.dataset.version.id}`;
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/login");
@@ -41,7 +43,10 @@ test(
       buffer: Buffer.from("id,score\n01,12\n02,15\n"),
     });
     await page.getByRole("button", { name: "Save dataset" }).click();
-    await page.getByRole("link", { name: "Open context workspace" }).click();
+    await page
+      .getByRole("navigation", { name: "Dataset workspace" })
+      .getByRole("link", { name: "Context", exact: true })
+      .click();
     await page.getByRole("button", { name: "Add source", exact: true }).click();
     await page.getByLabel("Source title").fill("Unicode notes");
     await page.getByLabel("Source format").selectOption("note");
@@ -93,9 +98,107 @@ test(
   },
 );
 
+test("current source membership and historical citations avoid duplicate revision reads", async ({
+  page,
+}) => {
+  const fixture = process.env.E2E_CONTEXT_READ_FIXTURE;
+  test.skip(!fixture, "Seed the local Context read fixture first.");
+  const { dataset_id: datasetId, version_id: versionId } = JSON.parse(
+    readFileSync(fixture!, "utf8"),
+  ) as { dataset_id: string; version_id: string };
+  const reads: URL[] = [];
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+    if (
+      response.ok() &&
+      response.request().method() === "GET" &&
+      url.pathname.startsWith(
+        `/api/versions/${versionId}/context/revisions/`,
+      ) &&
+      url.pathname.endsWith("/read")
+    ) {
+      reads.push(url);
+    }
+  });
+  await page.goto(
+    `/datasets/${datasetId}/context/${versionId}?section=dataset`,
+  );
+  await page.getByText("Sources & preparation", { exact: true }).click();
+  const pendingSource = page.getByRole("checkbox", {
+    name: "Pending notes",
+    exact: true,
+  });
+  const currentSource = page
+    .locator(".source-list li")
+    .filter({ hasText: "Current notes" });
+  await expect(
+    currentSource.getByText("IN CURRENT REVISION", { exact: true }),
+  ).toBeVisible();
+  await expect(pendingSource).toBeEnabled();
+  await expect(
+    page.getByRole("checkbox", { name: "Current notes", exact: true }),
+  ).toHaveCount(0);
+
+  const observations = page.getByRole("button", {
+    name: "Inspect Observations",
+    exact: true,
+  });
+  await observations.click();
+  await page
+    .getByRole("button", { name: "Current notes: line 1", exact: true })
+    .click();
+  const source = page.getByRole("dialog", {
+    name: "Current notes",
+    exact: true,
+  });
+  await expect(source.locator("mark")).toHaveText(
+    "Scores were recorded after the exam.",
+  );
+  await source.getByRole("button", { name: "Close", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Observations", exact: true })
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+
+  await page.getByText("History", { exact: true }).click();
+  await page
+    .getByRole("link", { name: "Revision 1 · draft", exact: true })
+    .click();
+  await expect(
+    page.getByText(
+      "Historical revision. Open the current revision to make changes.",
+    ),
+  ).toBeVisible();
+  await observations.click();
+  await expect(
+    page.getByRole("button", { name: "Historical notes: line 1", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Current notes: line 1", exact: true }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("dialog", { name: "Observations", exact: true })
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+  await expect(
+    currentSource.getByText("IN CURRENT REVISION", { exact: true }),
+  ).toBeVisible();
+  await expect(pendingSource).toBeEnabled();
+
+  expect(reads.flatMap((url) => url.searchParams.getAll("key"))).not.toContain(
+    "sources",
+  );
+  expect(reads).toHaveLength(2);
+  expect(new Set(reads.map((url) => url.pathname)).size).toBe(2);
+});
+
 test("real prepared revision, citation, failed save, correction, history and mobile", async ({
   page,
 }) => {
+  test.skip(
+    !record,
+    "Provide the Students Performance Context acceptance fixture.",
+  );
   await page.goto(root + "?section=dataset");
   await page.locator(".context-history-tool > summary").click();
   const latest = page.getByRole("link", {
@@ -269,9 +372,11 @@ test("real prepared revision, citation, failed save, correction, history and mob
     .getByRole("navigation", { name: "Context sections" })
     .getByRole("link", { name: "Columns", exact: true })
     .click();
-  await page.getByRole("combobox", { name: "Column", exact: true }).selectOption({
-    label: "test preparation course",
-  });
+  await page
+    .getByRole("combobox", { name: "Column", exact: true })
+    .selectOption({
+      label: "test preparation course",
+    });
   await expect(
     page.getByRole("heading", { name: "test preparation course", exact: true }),
   ).toBeVisible();
@@ -396,9 +501,11 @@ test("real prepared revision, citation, failed save, correction, history and mob
     .getByRole("navigation", { name: "Context sections" })
     .getByRole("link", { name: "Columns", exact: true })
     .click();
-  await page.getByRole("combobox", { name: "Column", exact: true }).selectOption({
-    label: "test preparation course",
-  });
+  await page
+    .getByRole("combobox", { name: "Column", exact: true })
+    .selectOption({
+      label: "test preparation course",
+    });
   await page.screenshot({
     path: resolve(import.meta.dirname, "../../.runtime/context-review.png"),
     fullPage: true,

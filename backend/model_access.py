@@ -145,7 +145,7 @@ def provider_schema(schema: type[BaseModel]) -> dict[str, Any]:
 
 def encode_schema(
     native: dict[str, Any], *, choices: dict[str, list[str]] | None = None,
-    schema_format: str = "response_schema", explicit_fields: bool = False,
+    schema_format: str = "response_schema",
     definition_transform: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Encode provider-supported JSON constructs without domain policy."""
@@ -190,11 +190,6 @@ def encode_schema(
     result: dict[str, Any] = convert(native)
     def constrain(value: Any) -> None:
         if isinstance(value, dict):
-            if explicit_fields and value.get("type") == "object" and "properties" in value:
-                # Complex optional-property combinations can exceed Vertex's
-                # native decoding limit. Presence is explicit; nullable values
-                # and all field constraints retain their original meaning.
-                value["required"] = list(value["properties"])
             for name, field in value.get("properties", {}).items():
                 if choices is not None and name in choices and not choices[name] and field.get("type") == "array":
                     field["maxItems"] = 0
@@ -217,7 +212,6 @@ def encode_schema(
 def structured[T: BaseModel](request: PreparedModelRequest[T]) -> T:
     schema, system, model = request.response_model, request.system, request.model
     max_output_tokens, thinking_budget = request.output_limit, request.thinking_budget
-    reference_decoder = request.reference_decoder
     if request.preflight is not None:
         request.preflight()
     if thinking_budget is not None and (
@@ -272,7 +266,11 @@ def structured[T: BaseModel](request: PreparedModelRequest[T]) -> T:
     if len(observation.raw.encode()) > 2 * 1024 * 1024:
         raise ProviderResponseError("The model result exceeded the 2 MiB report limit.", observation)
     try:
-        value = schema.model_validate(reference_decoder(TypeAdapter(dict[str, Any]).validate_json(observation.raw))) if reference_decoder else schema.model_validate_json(observation.raw)
+        if request.reference_decoder is None:
+            value = schema.model_validate_json(observation.raw)
+        else:
+            wire_values = TypeAdapter(dict[str, Any]).validate_json(observation.raw)
+            value = schema.model_validate(request.reference_decoder(wire_values))
     except ValidationError as error:
         raise InvalidModelOutput(observation.raw, error, observation) from error
     except ValueError as error:
@@ -281,62 +279,3 @@ def structured[T: BaseModel](request: PreparedModelRequest[T]) -> T:
     # Each response owns its observation; no process-global request state exists.
     object.__setattr__(value, "_provider_observation", observation)
     return value
-
-
-@dataclass(frozen=True)
-class PreparedToolRequest:
-    """Exact native function declarations and opaque conversation parts for one turn."""
-    model: str
-    system: str
-    contents_json: str
-    functions_json: str
-    output_limit: int = 8192
-    thinking_budget: int = 2048
-    function_calling_mode: str = "VALIDATED"
-
-    def record(self) -> dict[str, Any]:
-        return {"model": self.model, "system": self.system,
-                "contents": json.loads(self.contents_json), "functions": json.loads(self.functions_json),
-                "output_limit": self.output_limit, "thinking_budget": self.thinking_budget,
-                "schema_format": "native_function_calling", "function_calling_mode": self.function_calling_mode}
-
-
-@dataclass(frozen=True)
-class ToolTurn:
-    content: dict[str, Any]
-    raw: str
-    metrics: dict[str, Any]
-
-
-@traceable(name="agent-model-turn", run_type="llm")
-def invoke_tools(request: PreparedToolRequest) -> ToolTurn:
-    """One physical provider invocation. The caller owns all tools, retries and budgets."""
-    config = settings()
-    thinking = types.ThinkingConfig(thinking_budget=request.thinking_budget, include_thoughts=False) if supports_thinking(request.model) else None
-    functions = [types.FunctionDeclaration.model_validate(item) for item in json.loads(request.functions_json)]
-    if not functions or not 0 <= request.thinking_budget < request.output_limit or request.function_calling_mode not in {"ANY", "VALIDATED"}:
-        raise ValueError("A native tool turn requires tools and a valid output allowance.")
-    with genai.Client(vertexai=True, project=config.vertex_project or None, location=config.vertex_location,
-                     http_options=types.HttpOptions(api_version="v1", timeout=config.model_timeout_seconds * 1000,
-                                                    retry_options=types.HttpRetryOptions(attempts=1))) as client:
-        response = client.models.generate_content(
-            model=request.model,
-            contents=[types.Content.model_validate(item) for item in json.loads(request.contents_json)],
-            config=types.GenerateContentConfig(system_instruction=request.system, temperature=0,
-                max_output_tokens=request.output_limit, thinking_config=thinking,
-                tools=[types.Tool(function_declarations=functions)],
-                tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(
-                    mode=types.FunctionCallingConfigMode(request.function_calling_mode), allowed_function_names=[str(function.name) for function in functions])),
-                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True)),
-        )
-    raw = response.model_dump_json(exclude_none=True)
-    observation = _observe(response, request.model, request.output_limit, thinking, "native_function_calling", raw)
-    candidates = response.candidates or []
-    if not candidates or candidates[0].content is None:
-        raise ProviderResponseError("The agent returned no conversation content.", observation)
-    if len(raw.encode()) > 2 * 1024 * 1024:
-        raise ProviderResponseError("The agent response exceeded the 2 MiB limit.", observation)
-    # Keep the complete content, including provider-owned opaque thought signatures.
-    # Never rebuild it from parsed function names and arguments.
-    content = candidates[0].content.model_dump(mode="json", exclude_none=True)
-    return ToolTurn(content=content, raw=raw, metrics=observation.metrics)

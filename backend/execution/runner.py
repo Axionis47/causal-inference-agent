@@ -65,7 +65,8 @@ def _completed(run: PreparedRun) -> dict[str, Any] | None:
 
 
 def prepare(
-    identity: UUID, code: str, csv: bytes, inputs: dict[str, bytes], runtime_hash: str, *, gated: bool = False,
+    identity: UUID, code: str, csv: bytes, inputs: dict[str, bytes], runtime_hash: str, *,
+    gated: bool = False,
 ) -> PreparedRun:
     """Stage one exact request. Gated requests await an explicit release before application."""
     request_hash = digest(
@@ -84,7 +85,10 @@ def prepare(
             raise ValueError("A queued script has different inputs.")
         if (job / "result.json").exists():
             return prepared
-    if ready()["runtime_hash"] != runtime_hash:
+    health = ready()
+    if gated and health.get("runtime", {}).get("gated_execution") != 1:
+        raise RuntimeError("This sandbox cannot wait for a live execution release. Rebuild the sandbox.")
+    if health["runtime_hash"] != runtime_hash:
         raise RuntimeError("The sandbox runtime changed during this turn. Start a new message.")
     if not job.exists():
         temporary = settings().sandbox_queue / (str(identity) + ".preparing")

@@ -32,18 +32,8 @@ class ConversationView(Contract):
     created_at: datetime
 
 
-class AnalysisFile(Contract):
-    analysis_id: UUID
-    filename: str = Field(min_length=1, max_length=200)
-
-
 class Interpretation(Contract):
     analysis_ids: list[UUID] = Field(default_factory=list, max_length=4, description="Saved analyses needed for this discussion. Select exact IDs from the analyses catalogue, separately from chat artifact IDs. No selection is needed for general conversation.")
-    analysis_files: list[AnalysisFile] = Field(
-        default_factory=list,
-        max_length=4,
-        description="Files from the supplied saved-analysis catalogue needed to answer this message. Select only exact analysis IDs and filenames. Discussion may inspect code, tables or figures without executing anything.",
-    )
     exploration: str = Field(
         default="",
         max_length=8000,

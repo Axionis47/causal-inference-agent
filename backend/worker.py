@@ -7,7 +7,6 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from sqlalchemy import text
 
 from backend.config import settings
-from backend.context import jobs as context_jobs  # noqa: F401
 from backend.db import engine
 from backend.integration import worker as feature_jobs  # noqa: F401
 from backend.jobs import app, dsn
@@ -33,7 +32,7 @@ def main() -> None:
         print("Procrastinate schema is installed.")
     else:
         logging.basicConfig(level=logging.INFO)
-        queues = ["context", "chat", "analysis", "experiment", "experiment-live"]
+        queues = ["context", "chat", "experiment", "experiment-live"]
         if settings().experiment_coding_enabled:
             queues.append("experiment-coding")
         with app.open():

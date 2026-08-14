@@ -17,10 +17,9 @@ export function WorkspaceNavigation({ dataset }: { dataset: Dataset }) {
       : undefined;
   const context = pathname.includes("/context/");
   const chat = pathname.includes("/chat/");
+  const waitingForConversation =
+    !context && !chat && !!search.fromConversation && conversation.isPending;
   const analysisRuns = pathname.includes("/analysis-runs/");
-  const analysis =
-    chat &&
-    (search.view === "analysis" || (!search.view && Boolean(search.analysis)));
   const params = { datasetId: dataset.id, versionId: dataset.version.id };
   return (
     <nav className="workspace-navigation" aria-label="Dataset workspace">
@@ -34,6 +33,7 @@ export function WorkspaceNavigation({ dataset }: { dataset: Dataset }) {
       </Link>
       <Link
         to="/datasets/$datasetId/context/$versionId"
+        disabled={waitingForConversation}
         params={params}
         search={{
           revision: search.revision ?? saved?.context_revision_id ?? undefined,
@@ -46,22 +46,22 @@ export function WorkspaceNavigation({ dataset }: { dataset: Dataset }) {
       </Link>
       <Link
         to="/datasets/$datasetId/chat/$versionId"
+        disabled={waitingForConversation}
         params={params}
         search={{
           conversation: saved?.id,
-          analysis: search.analysis,
-          view: "chat",
         }}
         resetScroll={false}
-        aria-current={chat && !analysis ? "page" : undefined}
+        aria-current={chat ? "page" : undefined}
       >
         Chat
       </Link>
       <Link
         to="/datasets/$datasetId/analysis-runs/$versionId"
+        disabled={waitingForConversation}
         params={params}
         search={{ conversation: saved?.id }}
-        aria-current={analysisRuns || analysis ? "page" : undefined}
+        aria-current={analysisRuns ? "page" : undefined}
       >
         Analysis
       </Link>

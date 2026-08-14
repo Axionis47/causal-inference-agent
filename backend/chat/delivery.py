@@ -4,10 +4,14 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from backend.jobs import app
+from backend.jobs import defer_job
 
 
-def enqueue(db: Session, identity: UUID) -> int:
-    connection = db.connection().connection.driver_connection
-    return int(app.configure_task(name="chat.respond", allow_unknown=True, queue="chat", connection=connection, lock=f"chat:{identity}").defer(turn_id=str(identity)))
+class ProcrastinateChatQueue:
+    def __init__(self, db: Session):
+        self.db = db
 
+    def enqueue(self, identity: UUID) -> int:
+        return defer_job(
+            self.db, task="chat.respond", queue="chat", lock=f"chat:{identity}", turn_id=str(identity),
+        )

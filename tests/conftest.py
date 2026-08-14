@@ -33,7 +33,7 @@ PASSWORD = "a-password-for-tests-only"
 def prevent_unmocked_agent_calls(monkeypatch):
     def unexpected(request):
         raise AssertionError("Unit/integration tests must explicitly stub native provider calls; real-model acceptance is opt-in.")
-    monkeypatch.setattr("backend.model_access.invoke_tools", unexpected)
+    monkeypatch.setattr("backend.model_access.genai.Client", unexpected)
 
 
 @pytest.fixture(autouse=True)

@@ -1,7 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import type { components } from "@/lib/api/schema";
 
-type Brief = components["schemas"]["BriefDraft"];
+type Brief =
+  | components["schemas"]["HistoricalBrief"]
+  | components["schemas"]["QuestionSelection"]
+  | components["schemas"]["AppliedQuestion"]
+  | components["schemas"]["AnalysisBrief"];
 type Content = components["schemas"]["ContextContent"];
 export type ContextLocation = {
   datasetId: string;
@@ -115,110 +119,83 @@ export function BriefDetails({
   proposalId?: string;
   content?: Content;
 }) {
-  const treatments = brief.treatments ?? [];
-  const assumptions = brief.assumptions ?? [];
   const optionalUnknowns = brief.optional_unknowns ?? [];
-  const references = (sourceKeys: string[] = []) => (
-    <ContextReferences
-      references={sourceKeys}
-      location={location}
-      proposalId={proposalId}
-      content={content}
-    />
-  );
+  const current =
+    "exposures" in brief || "outcome_columns" in brief || "evidence" in brief;
+  const historical = "target" in brief || "treatments" in brief;
+  const outcome = current
+    ? brief.outcome_columns
+    : historical
+      ? brief.target?.column_ids
+      : [];
+  const exposures = current
+    ? brief.exposures
+    : historical
+      ? brief.treatments
+      : [];
+  const supporting = current
+    ? [
+        ...Object.values(brief.evidence ?? {}).flat(),
+        ...(brief.exposures ?? []).flatMap(({ event_key, source_keys }) => [
+          ...(source_keys ?? []),
+          ...(event_key ? [event_key] : []),
+        ]),
+      ]
+    : historical
+      ? [
+          brief.target?.meaning,
+          ...(brief.treatments ?? []).flatMap(({ meaning, change }) => [
+            meaning,
+            change,
+          ]),
+          brief.comparison,
+          brief.population,
+          brief.unit,
+          brief.timing,
+          ...(brief.assumptions ?? []),
+        ].flatMap((claim) => claim?.source_keys ?? [])
+      : [];
+  const columnNames = (ids: string[]) =>
+    ids.map((id) => content?.columns?.[id]?.identity.name ?? id).join(", ");
+  const exposureGroups = (exposures ?? [])
+    .map((item) =>
+      "event_key" in item && item.event_key
+        ? "Documented event"
+        : columnNames(item.column_ids ?? []),
+    )
+    .filter(Boolean);
   return (
-    <div className="min-w-0" aria-label="Analysis brief details">
+    <div className="min-w-0" aria-label="Applied question and evidence">
       <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
         {brief.question || "No question recorded"}
       </p>
-      <p className="subtext mt-2">
-        Supporting statements retain their recorded source and authority.
-      </p>
-      <dl className="analysis-list">
-        <div>
-          <dt>Target</dt>
-          <dd>
-            {brief.target ? (
-              <>
-                <p className="analysis-hash">
-                  Columns:{" "}
-                  {(brief.target.column_ids ?? [])
-                    .map((id) => content?.columns?.[id]?.identity.name ?? id)
-                    .join(", ") || "Not selected"}
-                </p>
-                {references(brief.target.meaning?.source_keys)}
-              </>
-            ) : (
-              <span className="subtext">Not selected</span>
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>Treatments</dt>
-          <dd>
-            {treatments.length ? (
-              <ul className="analysis-list">
-                {treatments.map((treatment) => (
-                  <li key={treatment.id}>
-                    <strong>{treatment.id}</strong>
-                    <p className="analysis-hash">
-                      Columns:{" "}
-                      {(treatment.column_ids ?? [])
-                        .map(
-                          (id) => content?.columns?.[id]?.identity.name ?? id,
-                        )
-                        .join(", ") || "Not selected"}
-                    </p>
-                    <p className="subtext">Meaning</p>
-                    {references(treatment.meaning?.source_keys)}
-                    <p className="subtext mt-2">Change being compared</p>
-                    {references(treatment.change?.source_keys)}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <span className="subtext">Not selected</span>
-            )}
-          </dd>
-        </div>
-        {(["comparison", "population", "unit", "timing"] as const).map(
-          (field) => (
-            <div key={field}>
-              <dt>{field}</dt>
-              <dd>{references(brief[field]?.source_keys)}</dd>
-            </div>
-          ),
-        )}
-        <div>
-          <dt>Explicit assumptions</dt>
-          <dd>
-            {assumptions.length ? (
-              assumptions.map((claim, index) => (
-                <div key={index}>{references(claim.source_keys)}</div>
-              ))
-            ) : (
-              <span className="subtext">None recorded in this brief</span>
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>Optional unknowns</dt>
-          <dd>
-            {optionalUnknowns.length ? (
-              <ul className="analysis-list">
-                {optionalUnknowns.map((unknown, index) => (
-                  <li key={index}>{unknown}</li>
-                ))}
-              </ul>
-            ) : (
-              <span className="subtext">None recorded</span>
-            )}
-          </dd>
-        </div>
-      </dl>
+      {Boolean(outcome?.length) && (
+        <p className="subtext">Outcome columns {columnNames(outcome ?? [])}</p>
+      )}
+      {exposureGroups.length > 0 && (
+        <p className="subtext">
+          Exposure bindings {exposureGroups.join(" / ")}
+        </p>
+      )}
+      <ContextReferences
+        references={[...new Set(supporting)]}
+        location={location}
+        proposalId={proposalId}
+        content={content}
+      />
+      {optionalUnknowns.length > 0 && (
+        <details className="mt-3">
+          <summary>Optional unknowns</summary>
+          <ul className="analysis-list">
+            {optionalUnknowns.map((unknown, index) => (
+              <li key={index}>{unknown}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {"source" in brief && (
         <details className="mt-3">
-          <summary>Brief application provenance</summary>
+          <summary>Application provenance</summary>
           <pre className="analysis-code">
             {JSON.stringify(brief.source, null, 2)}
           </pre>

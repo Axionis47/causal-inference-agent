@@ -18,11 +18,10 @@ dependencies = [
   "langgraph>=1,<2",
   "langgraph-checkpoint-postgres>=3,<4",
   "pillow>=12,<13",
-  "mypy==2.4.1",
 ]
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "httpx>=0.28,<1", "ruff>=0.12"]
+dev = ["pytest>=8,<10", "httpx>=0.28,<1", "ruff>=0.12", "mypy==2.4.1"]
 
 [tool.ruff]
 line-length = 110

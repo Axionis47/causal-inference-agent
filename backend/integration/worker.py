@@ -6,45 +6,47 @@ from uuid import UUID
 from procrastinate.job_context import JobContext
 from procrastinate.jobs import Status
 
-from backend.analysis import jobs as analysis_jobs
-from backend.chat import jobs as chat_jobs
 from backend.config import settings
 from backend.integration import experiment_coding, experiment_design, experiment_live
-from backend.integration.readers import Analyses
+from backend.integration.chat import mark_chat_deliveries_failed, run_chat_turn
+from backend.integration.context import (
+    mark_context_deliveries_failed,
+    run_context_preparation,
+)
 from backend.jobs import app
 from backend.models import now
 
 
+async def retry_stalled_and_list_failed(task_name: str) -> list[int]:
+    stalled = await app.job_manager.get_stalled_jobs(task_name=task_name, seconds_since_heartbeat=60)
+    for job in stalled:
+        await app.job_manager.retry_job(job, retry_at=now())
+    failed = await app.job_manager.list_jobs_async(task=task_name, status="failed")
+    return [job.id for job in failed if job.id is not None]
+
+
+@app.task(name="context.prepare", queue="context")
+async def prepare_context(operation_id: str) -> None:
+    await asyncio.to_thread(run_context_preparation, UUID(operation_id))
+
+
+@app.periodic(cron="* * * * *")
+@app.task(name="context.recover", queue="context")
+async def recover_context(timestamp: int) -> None:
+    ids = await retry_stalled_and_list_failed("context.prepare")
+    await asyncio.to_thread(mark_context_deliveries_failed, ids)
+
+
 @app.task(name="chat.respond", queue="chat")
 async def respond(turn_id: str) -> None:
-    await asyncio.to_thread(chat_jobs.process, UUID(turn_id), Analyses())
+    await asyncio.to_thread(run_chat_turn, UUID(turn_id))
 
 
 @app.periodic(cron="* * * * *")
 @app.task(name="chat.recover", queue="chat")
 async def recover_chat(timestamp: int) -> None:
-    for job in await app.job_manager.get_stalled_jobs(task_name="chat.respond", seconds_since_heartbeat=60):
-        await app.job_manager.retry_job(job, retry_at=now())
-    failed = await app.job_manager.list_jobs_async(task="chat.respond", status="failed")
-    await asyncio.to_thread(chat_jobs.mark_failed, [job.id for job in failed if job.id is not None])
-
-
-
-@app.task(name="analysis.run", queue="analysis")
-async def analyze(run_id: str) -> None:
-    await asyncio.to_thread(analysis_jobs.process, UUID(run_id))
-
-
-@app.periodic(cron="* * * * *")
-@app.task(name="analysis.recover", queue="analysis")
-async def recover_analysis(timestamp: int) -> None:
-    for job in await app.job_manager.get_stalled_jobs(task_name="analysis.run", seconds_since_heartbeat=60):
-        await app.job_manager.retry_job(job, retry_at=now())
-    failed = await app.job_manager.list_jobs_async(task="analysis.run", status="failed")
-    ids = [job.id for job in failed if job.id is not None]
-    if ids:
-        await asyncio.to_thread(analysis_jobs.mark_failed, ids)
-
+    ids = await retry_stalled_and_list_failed("chat.respond")
+    await asyncio.to_thread(mark_chat_deliveries_failed, ids)
 
 
 @app.task(name="experiment.run", queue="experiment", retry=1, pass_context=True)

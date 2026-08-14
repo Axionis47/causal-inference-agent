@@ -40,7 +40,7 @@ class DatasetView(BaseModel):
 
 class DatasetList(BaseModel):
     items: list[DatasetView]
-    total: int
+    has_next: bool
     page: int
     page_size: int
 

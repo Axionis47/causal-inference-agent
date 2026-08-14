@@ -39,11 +39,11 @@ from backend.analysis_run.handoffs import Handoffs
 from backend.analysis_run.policy import MAX_PARAMETER_ITEMS, NAME_PATTERN, Parameter
 from backend.analysis_run.program_contracts import ReferenceSubmission
 from backend.config import settings
-from backend.datasets.csv_data import column_representations
 from backend.db import engine
 from backend.integration.analysis_run import ExperimentTransaction
+from backend.integration.datasets import column_representations, dataset_reader
 from backend.integration.experiment_design_store import ExperimentDesignStore
-from backend.models import DatasetVersion, ExperimentDesignState, ExperimentRun
+from backend.models import ExperimentDesignState, ExperimentRun
 from backend.storage import files
 
 
@@ -661,9 +661,7 @@ def process(identity: UUID, delivery_id: int | None = None) -> None:
                 transaction = ExperimentTransaction(db, files())
                 run = app.owned_record(transaction, row.owner_id, identity)
                 selected = app.frozen_inputs(transaction, run.owner_id, run)
-                dataset = db.get(DatasetVersion, selected.version.id)
-                assert dataset is not None
-                read_csv = cache(partial(transaction.storage.read, dataset.storage_key, selected.version.sha256))
+                read_csv = cache(partial(dataset_reader(db).read_bound_csv, selected.version.id, selected.version.sha256))
                 controller = DesignController(
                     store, VertexDesign(), ReadOnlyMetadataBash(), run, selected,
                     lambda query: app.evidence(transaction, run.owner_id, identity, "design", query),

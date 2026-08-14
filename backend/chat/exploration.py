@@ -6,18 +6,23 @@ import json
 import math
 import re
 from collections.abc import Callable
-from typing import Any
-from uuid import UUID, uuid5
+from typing import Any, Protocol
+from uuid import UUID
 
 from PIL import Image
 from pydantic import BaseModel
 
 from backend.chat.contracts import Exploration, ExploreAction
-from backend.execution import runner as sandbox
-from backend.storage import files
+from backend.chat.runtime_ports import ChatArtifactFiles, ChatSandbox
 
 Ask = Callable[[str, type[BaseModel], str, dict[str, object], list[bytes]], BaseModel]
-Remember = Callable[[str, Any], None]
+
+
+class Remember(Protocol):
+    def __call__(self, key: str, value: Any, *, output_key: str | None = None) -> None: ...
+
+
+ACTION_LIMIT = 21
 
 
 def preview(name: str, raw: bytes) -> tuple[str, list[bytes]]:
@@ -40,7 +45,9 @@ def preview(name: str, raw: bytes) -> tuple[str, list[bytes]]:
     return f"{name}: text preview (up to 16000 characters): " + raw.decode("utf-8")[:16000], []
 
 
-def validate_record(record: Exploration, steps: list[dict[str, Any]], inspected: set[str]) -> None:
+def validate_record(
+    record: Exploration, steps: list[dict[str, Any]], inspected: set[str], read_output: Callable[[int, str], bytes]
+) -> None:
     if record.status == "needs_input":
         if not record.needs or record.step or record.figure or record.table or record.facts:
             raise ValueError("needs_input requires specific needs, step=0 and no products.")
@@ -63,8 +70,7 @@ def validate_record(record: Exploration, steps: list[dict[str, Any]], inspected:
             or not record.table.endswith((".csv", ".json"))
         ):
             raise ValueError("Select an existing CSV/JSON summary table, not facts.json.")
-        meta = step["files"][record.table]
-        raw = files().read(meta["key"], meta["sha256"])
+        raw = read_output(record.step, record.table)
         if record.table.endswith(".json"):
             if not json.loads(raw):
                 raise ValueError("The selected table is empty.")
@@ -105,6 +111,8 @@ def explore(
     receipts: dict[str, Any],
     ask: Ask,
     remember: Remember,
+    sandbox: ChatSandbox,
+    artifact_files: ChatArtifactFiles,
 ) -> dict[str, Any]:
     if "exploration" in receipts:
         return dict(receipts["exploration"])
@@ -114,11 +122,12 @@ def explore(
     inputs = {"dataset.csv": csv_bytes, **supplied}
     trail: list[dict[str, Any]] = []
     steps: list[dict[str, Any]] = []
+    script_keys: list[str] = []
     inspected: set[str] = set()
     media: list[bytes] = []
     inspections = 0
     final_attempts = 0
-    for index in range(21):
+    for index in range(ACTION_LIMIT):
         payload: dict[str, object] = {
             "task": request,
             "context": context,
@@ -126,6 +135,7 @@ def explore(
             "history": trail,
             "scripts_remaining": 8 - len(steps),
             "inspections_remaining": 16 - inspections,
+            "actions_remaining": ACTION_LIMIT - index,
         }
         action = ExploreAction.model_validate(
             ask(f"action:{index}", ExploreAction, str(prompts["explore"]), payload, media).model_dump()
@@ -145,7 +155,14 @@ def explore(
                 ).model_dump()
             )
             try:
-                validate_record(record, steps, inspected)
+                validate_record(
+                    record,
+                    steps,
+                    inspected,
+                    lambda step, filename: artifact_files.read_output(
+                        identity, script_keys[step - 1], filename
+                    ),
+                )
             except ValueError as error:
                 trail.append({"rejected_record": record.model_dump(), "validation_error": str(error)})
                 continue
@@ -153,12 +170,12 @@ def explore(
             result = {
                 "exploration": record.model_dump(mode="json"),
                 "facts": {key: selected["facts"][key] for key in record.facts} if selected else {},
-                "files": selected["files"] if selected else {},
+                "files": selected["files"] if selected else [],
                 "runtime_hash": runtime_hash,
                 "scripts": len(steps),
                 "inspections": inspections,
             }
-            remember("exploration", result)
+            remember("exploration", result, output_key=script_keys[record.step - 1] if selected else None)
             return result
         key = f"tool:{index}"
         if key not in receipts:
@@ -168,7 +185,7 @@ def explore(
                         raise ValueError(
                             "The eight-script budget is exhausted. Use existing evidence or report the failure."
                         )
-                    result = sandbox.run(uuid5(identity, key), action.code, csv_bytes, inputs, runtime_hash)
+                    receipts[key] = sandbox.run(identity, key, action.code, csv_bytes, inputs, runtime_hash)
                 else:
                     if inspections >= 16:
                         raise ValueError("The sixteen-inspection budget is exhausted.")
@@ -183,7 +200,7 @@ def explore(
                     else:
                         text, _ = preview(action.reference, inputs[action.reference])
                         result = {"text": text, "reference": action.reference}
-                remember(key, result)
+                    remember(key, result)
             except ValueError as error:
                 remember(key, {"error": str(error)})
         result = receipts[key]
@@ -192,6 +209,7 @@ def explore(
             continue
         if action.action == "run_code":
             steps.append(result)
+            script_keys.append(key)
             number = len(steps)
             trail.append(
                 {
@@ -205,9 +223,9 @@ def explore(
                 }
             )
             if result["ok"]:
-                for name, meta in result["files"].items():
+                for name in result["files"]:
                     if name != "code.py":
-                        inputs[f"step_{number}/{name}"] = files().read(meta["key"], meta["sha256"])
+                        inputs[f"step_{number}/{name}"] = artifact_files.read_output(identity, key, name)
                 reference = f"step_{number}/figure.png"
                 if reference in inputs and inspections < 16:
                     try:

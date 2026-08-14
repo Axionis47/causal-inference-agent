@@ -226,13 +226,11 @@ function SourceForm({
 export function Sources({
   versionId,
   workspace,
-  included,
   onInspect,
   refresh,
 }: {
   versionId: string;
   workspace: Workspace;
-  included: string[];
   onInspect: (source: Source) => void;
   refresh: () => Promise<void>;
 }) {
@@ -266,7 +264,7 @@ export function Sources({
                 </span>
               </button>
               <span className="tag">
-                {included.includes(source.id)
+                {workspace.current_source_ids.includes(source.id)
                   ? "IN CURRENT REVISION"
                   : "NOT IN CURRENT REVISION"}
               </span>

@@ -1,11 +1,9 @@
 """Isolated Postgres/API tests for the new Start and frozen evidence boundary."""
 
-import ast
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from hashlib import sha256
-from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
 from uuid import UUID, uuid4
@@ -19,10 +17,11 @@ from sqlalchemy.orm import Session
 from backend.analysis_run.application import AnalysisRuns
 from backend.analysis_run.contracts import MAX_BYTES, MAX_CURSOR_BYTES, MAX_KEYS, EvidenceQuery
 from backend.analysis_run.ports import EvidenceInvalid
-from backend.chat import service as chat_service
 from backend.config import settings
+from backend.context.application import ContextLibrary
 from backend.context.contracts import (
     AnalysisBrief,
+    AppliedQuestion,
     BriefClaim,
     Citation,
     ContextEdit,
@@ -35,7 +34,8 @@ from backend.context.contracts import (
     empty_content,
 )
 from backend.context.domain import validate_evidence
-from backend.context.service import append_revision, locked_pack
+from backend.context.persistence import NewRevision
+from backend.context.postgres import PostgresContext
 from backend.db import engine
 from backend.integration.analysis_run import ExperimentTransaction
 from backend.main import app
@@ -70,7 +70,7 @@ def storage_path(tmp_path, monkeypatch):
 def make_study(
     owner, width=20, *, oversized=False, identity_position=None, compound_key_positions=None, comparison_text=None,
     rows=None, roster_manifest=None, assignment_text=None, identity_definition="Stable participant identity, unique in the input.",
-    column_definitions=None,
+    column_definitions=None, applied_question=False,
 ) -> Study:
     names = ["assignment", "eligible", "audit_clock", *[f"extra_{index}" for index in range(width - 3)]]
     records = rows if rows is not None else [["never-expose-rows"] * width]
@@ -105,11 +105,16 @@ def make_study(
     with Session(engine()) as db:
         version = db.get(DatasetVersion, version_id)
         account = db.get(Dataset, version.dataset_id).owner_id
-        pack = locked_pack(db, version_id)
+        repository = PostgresContext(db)
+        pack = repository.lock_pack(version_id)
         scientific = empty_content(version_id, names)
         columns = tuple(scientific.columns)
         provenance = SourceReference(kind="review", id=revision_id, author_id=account)
-        scientific.analysis_brief = AnalysisBrief(question=QUESTION, source=provenance)
+        scientific.analysis_brief = (
+            AppliedQuestion(question=QUESTION, source=provenance, outcome_columns=[columns[2]],
+                            exposures=[{"column_ids": [columns[0]]}])
+            if applied_question else AnalysisBrief(question=QUESTION, source=provenance)
+        )
         if roster_manifest is not None:
             scientific.dataset.population["roster-manifest"] = DatasetStatement(
                 value="The attached manifest commits to the reviewed eligible roster.",
@@ -126,7 +131,10 @@ def make_study(
             scientific.dataset.question["comparison"] = DatasetStatement(
                 value=comparison_text, status="reviewed", source=provenance,
             )
-            scientific.analysis_brief.comparison = BriefClaim(source_keys=["dataset.question.comparison"])
+            if isinstance(scientific.analysis_brief, AppliedQuestion):
+                scientific.analysis_brief.evidence.scope.append("dataset.question.comparison")
+            else:
+                scientific.analysis_brief.comparison = BriefClaim(source_keys=["dataset.question.comparison"])
         scientific.relationships["r1-clock"] = Relationship(
             kind="temporal_order",
             value="Eligibility preceded assignment.",
@@ -157,9 +165,9 @@ def make_study(
                 status="reviewed", source=provenance,
             )
         validate_evidence(scientific, source_texts)
-        append_revision(
-            db, pack, None, revision_id, uuid4(), "a" * 64, account, scientific,
-            [UUID(key) for key in source_texts], "reviewed",
+        repository.append_revision(
+            pack, None, NewRevision(revision_id, uuid4(), "a" * 64, account,
+                                    scientific.model_dump(mode="json"), [UUID(key) for key in source_texts], "reviewed"),
         )
         db.commit()
 
@@ -270,10 +278,12 @@ def test_unapplied_draft_does_not_move_the_selection(owner):
     study = make_study(owner)
     body = start_body(owner, study)
     with Session(engine()) as db:
-        revision = db.get(ContextRevision, study.revision)
-        pack = locked_pack(db, study.version)
-        append_revision(db, pack, revision, uuid4(), uuid4(), "b" * 64, study.owner,
-                        empty_content(study.version, list(db.get(DatasetVersion, study.version).columns)), [], "draft")
+        repository = PostgresContext(db)
+        pack = repository.lock_pack(study.version)
+        revision = repository.revision(study.version, study.revision)
+        empty = empty_content(study.version, list(db.get(DatasetVersion, study.version).columns))
+        repository.append_revision(pack, revision, NewRevision(uuid4(), uuid4(), "b" * 64, study.owner,
+                                                             empty.model_dump(mode="json"), [], "draft"))
         db.commit()
     assert start(owner, study, body)["context_revision_id"] == str(study.revision)
     assert_counts(1)
@@ -286,14 +296,14 @@ def test_apply_and_first_start_serialize(owner, monkeypatch, first):
     turn = proposal(study)
     entered, release, attempted = Event(), Event(), Event()
     if first == "apply":
-        real_apply = chat_service.apply_context
+        real_apply = ContextLibrary.stage_chat_application
 
         def held_apply(*args, **kwargs):
             entered.set()
             assert release.wait(10)
             return real_apply(*args, **kwargs)
 
-        monkeypatch.setattr(chat_service, "apply_context", held_apply)
+        monkeypatch.setattr(ContextLibrary, "stage_chat_application", held_apply)
     else:
         real_append = ExperimentTransaction.append_launch
 
@@ -461,20 +471,3 @@ def test_oversized_unicode_evidence_has_exact_reopenable_spans(owner):
         assert not page["delivery_complete"]
     assert sha256(fragments).hexdigest() == digest
     assert json.loads(fragments)["spans"][0]["quote"] == study.source_body.removesuffix(CHANGED_LINE)
-
-
-def test_core_has_no_runtime_or_legacy_dependencies():
-    for name in ("application.py", "contracts.py", "evidence.py", "ports.py"):
-        source = Path(__file__).resolve().parents[1] / "backend" / "analysis_run" / name
-        for node in ast.walk(ast.parse(source.read_text())):
-            if isinstance(node, ast.ImportFrom):
-                modules = [node.module or ""]
-            elif isinstance(node, ast.Import):
-                modules = [alias.name for alias in node.names]
-            else:
-                continue
-            for module in modules:
-                assert not any(
-                    module == prefix or module.startswith(prefix + ".")
-                    for prefix in ("backend.analysis", "backend.models", "backend.integration", "fastapi", "sqlalchemy")
-                ), (name, module)

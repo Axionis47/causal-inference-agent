@@ -67,7 +67,6 @@ export function Review({
           key: [
             section,
             "concepts",
-            "sources",
             ...(section === "dataset" ? ["analysis_brief"] : []),
           ],
         },

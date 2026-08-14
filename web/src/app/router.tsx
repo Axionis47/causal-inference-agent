@@ -32,8 +32,8 @@ const ContextWorkspace = lazy(() =>
   })),
 );
 const ChatWorkspace = lazy(() =>
-  import("./conversation-page").then((module) => ({
-    default: module.ConversationPage,
+  import("@/features/chat/workspace").then((module) => ({
+    default: module.ChatWorkspace,
   })),
 );
 
@@ -141,13 +141,11 @@ const chat = createRoute({
   validateSearch: z.object({
     conversation: z.string().uuid().optional().catch(undefined),
     revision: z.string().uuid().optional().catch(undefined),
-    analysis: z.string().uuid().optional().catch(undefined),
     result: z.object({
       run: z.string().uuid(),
       id: z.string().uuid(),
       version: z.number().int().positive(),
     }).optional().catch(undefined),
-    view: z.enum(["chat", "analysis"]).optional().catch(undefined),
   }),
   component: () => (
     <ChatWorkspace {...chat.useParams()} {...chat.useSearch()} />

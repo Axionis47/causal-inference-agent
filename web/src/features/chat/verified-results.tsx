@@ -124,7 +124,7 @@ function ResultDetail({ location, selected }: { location: Location; selected: Ve
           className="text-sm text-primary underline"
           to={chatRoute}
           params={{ datasetId, versionId }}
-          search={{ conversation, view: "chat" }}
+          search={{ conversation }}
         >
           Back to results
         </Link>
@@ -191,7 +191,6 @@ export function VerifiedResults({
               params={{ datasetId, versionId }}
               search={{
                 conversation,
-                view: "chat",
                 result: { run: artifact.run_id, id: artifact.id, version: artifact.version },
               }}
             >

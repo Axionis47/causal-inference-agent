@@ -172,7 +172,7 @@ Changing a `.env` variable that Compose does not forward will not change that co
 | `STORAGE_DIR` | `.runtime/files`; `/storage` in containers | API and worker |
 | `SANDBOX_QUEUE` | `.runtime/sandbox`; `/queue` in worker container | Worker adapter |
 | `EXPERIMENT_CODING_ENABLED` | Enabled by default in Compose | API and worker. Enables generated implementations and independent synthetic checks for accepted Experiment Policies. |
-| `EXPERIMENT_LIVE_ENABLED` | `false` | API and worker. Enables verified application and Chat publication for newly authorized Analysis Runs. Set it only with an enforcing sandbox and Coding enabled. |
+| `EXPERIMENT_LIVE_ENABLED` | Defaults to `false`. The example environment sets `true`. | API and worker. Enables verified application and Chat publication for newly authorized Analysis Runs. Set it only with an enforcing sandbox and Coding enabled. |
 | `COOKIE_SECURE` | `false` locally | API |
 | `ALLOWED_ORIGINS` | Local development origins | Host API |
 | `APP_ORIGIN` | `http://127.0.0.1:8088` | Compose API origin configuration |
@@ -185,7 +185,7 @@ Changing a `.env` variable that Compose does not forward will not change that co
 | `CONTEXT_MAX_CHARACTERS` | 100,000 | Settings default |
 | `VERTEX_PROJECT` | Required for model work | Worker |
 | `VERTEX_LOCATION` | `us` | Worker |
-| `GEMINI_MODEL` | `gemini-3.8-flash`, with explicit reasoning for Experiment Analysis | Saved operation configuration and worker |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Saved operation configuration and worker. Experiment Design, Coding, and independent reference requests send explicit `MEDIUM` reasoning. |
 | `MODEL_TIMEOUT_SECONDS` | 180 | Settings default |
 | `VERTEX_ADC_FILE` | Host path mounted read-only | Compose worker |
 | `GOOGLE_APPLICATION_CREDENTIALS` | ADC path for host; injected container path | Provider SDK |
@@ -241,7 +241,7 @@ That command deletes the database volume.
 The queue recovery jobs inspect stale worker deliveries.
 Domain recovery reuses saved receipts and consumed budgets.
 The API marks eligible operations retryable.
-Do not edit counters, approvals, or receipts to force a retry.
+Do not edit counters, grants or receipts to force a retry.
 
 ## Backup and restore
 
@@ -314,7 +314,9 @@ Library upgrades need their own compatible schema migration procedure.
 Prefer application rollback with an additive schema retained when compatibility permits.
 Some Alembic downgrades drop data or reject previously consumed budgets.
 Inspect the migration before a downgrade.
-Historical analysis contracts remain read-only when the current worker cannot resume them safely.
+Before upgrading to `defc20261212`, stop writers and drain outstanding jobs from the previous release. Back up PostgreSQL and the private file store together. The [migration ledger](data-model.md#migration-ledger) describes the archive. Restore the matching release and database together when switching back. Keep different release checkouts on independent Compose projects, ports, queues and databases.
+
+Rebuild the API, worker and sandbox together. A live request requires a sandbox that advertises gated execution. A changed runtime can invalidate earlier verification receipts.
 
 ## Troubleshooting
 
@@ -330,7 +332,6 @@ Historical analysis contracts remain read-only when the current worker cannot re
 | Claim gate rejects a submission | Exact source, scope, qualifications, and rule | Inspect the preserved proposal and bounded feedback |
 | Run is blocked or exhausted | Accepted gates and consumed allowances | Preserve the failure; do not reset counters |
 | Provider returns 400 | Saved request schema and provider error | Diagnose compatibility separately from scientific rejection |
-| SSE disconnects | Session, network, last sequence | Reconnect with the saved cursor |
 | Trace link is absent | Tracing configuration and captured telemetry | Use local receipts; do not fabricate trace evidence |
 
 The current Treatments provider `400 INVALID_ARGUMENT` remains unresolved.

@@ -2,7 +2,7 @@
 
 from pydantic import Field
 
-from backend.context.contracts import BriefDraft, ContextEdit
+from backend.context.contracts import ContextEdit, HistoricalBrief, QuestionSelection
 from backend.validation import Contract, ReplyNumber
 
 
@@ -16,7 +16,14 @@ class Reply(Contract):
     )
     numbers: list[ReplyNumber] = Field(default_factory=list, max_length=100)
     context_edits: list[ContextEdit] = Field(default_factory=list, max_length=10)
-    analysis_brief: BriefDraft | None = Field(default=None, exclude_if=lambda value: value is None, description="An unsaved proposed analysis brief. Only explicit Apply changes writes it atomically with context_edits. Supporting fields select exact context statement keys or edit:<index>; never copy factual claims or set readiness.")
+    analysis_brief: QuestionSelection | HistoricalBrief | None = Field(default=None, exclude_if=lambda value: value is None)
     proposal_passage: str = Field(default="", max_length=8000)
+
+
+class ProposedReply(Reply):
+    analysis_brief: QuestionSelection | None = Field(
+        exclude_if=lambda value: value is None,
+        description="The exact question and references. Do not repeat this selection in context_edits.",
+    )
 
 

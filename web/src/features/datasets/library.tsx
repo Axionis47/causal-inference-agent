@@ -1,17 +1,10 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  Database,
-  FileSpreadsheet,
-  ArrowUpRight,
-  Search,
-  ShieldCheck,
-  ChevronLeft,
-  ChevronRight,
-} from "lucide-react";
+import { ArrowUpRight, Database, FileSpreadsheet, Search } from "lucide-react";
 import { api, fileSize } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ErrorMessage, Loading } from "@/components/feedback";
+import { DatasetPageButtons } from "./paging";
 import { UploadDialog } from "./upload-dialog";
 
 export function DatasetLibrary({
@@ -23,43 +16,19 @@ export function DatasetLibrary({
 }) {
   const navigate = useNavigate();
   const query = api.useQuery("get", "/api/datasets", {
-    params: { query: { page, search, page_size: 20 } },
+    params: { query: { page, search } },
   });
   const data = query.data;
-  function go(nextPage: number) {
-    void navigate({ to: "/datasets", search: { search, page: nextPage } });
+  function go(page: number, term = search) {
+    void navigate({ to: "/datasets", search: { page, search: term } });
   }
   return (
     <>
-      <div className="eyebrow">01 / DATA INTAKE</div>
       <div className="page-heading">
-        <div>
-          <h1>
-            Dataset library<span className="text-primary">.</span>
-          </h1>
-          <p className="subtext">
-            Your source data, saved and ready to inspect.
-          </p>
-        </div>
+        <h1>
+          Dataset library<span className="text-primary">.</span>
+        </h1>
         <UploadDialog />
-      </div>
-      <div className="metrics">
-        <div className="metric">
-          <span className="eyebrow">
-            {search ? "Matching datasets" : "Saved datasets"}
-          </span>
-          <span className="metric-value mono-number">
-            {data ? String(data.total).padStart(2, "0") : "..."}
-          </span>
-        </div>
-        <div className="metric">
-          <span className="eyebrow">Accepted format</span>
-          <span className="metric-value">.csv</span>
-        </div>
-        <div className="metric">
-          <span className="eyebrow">Source policy</span>
-          <span className="metric-value text-primary">Preserved</span>
-        </div>
       </div>
       <section className="panel" aria-labelledby="library-heading">
         <div className="panel-heading">
@@ -69,17 +38,12 @@ export function DatasetLibrary({
           </h2>
           <form
             key={search}
-            className="flex gap-2 items-center"
+            role="search"
+            className="flex items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
               const term = new FormData(event.currentTarget).get("search");
-              void navigate({
-                to: "/datasets",
-                search: {
-                  page: 1,
-                  search: typeof term === "string" ? term.trim() : "",
-                },
-              });
+              go(1, typeof term === "string" ? term.trim() : "");
             }}
           >
             <Input
@@ -91,12 +55,12 @@ export function DatasetLibrary({
               className="h-8 w-44 text-xs"
             />
             <Button
+              type="submit"
               variant="outline"
               size="icon-sm"
-              type="submit"
               aria-label="Search"
             >
-              <Search size={14} />
+              <Search size={14} aria-hidden="true" />
             </Button>
           </form>
         </div>
@@ -187,71 +151,38 @@ export function DatasetLibrary({
               <FileSpreadsheet size={25} aria-hidden="true" />
             </div>
             <h2>
-              {search
-                ? "No matching datasets"
-                : "Your first dataset starts here"}
+              {page > 1
+                ? "No datasets on this page"
+                : search
+                  ? "No matching datasets"
+                  : "No saved datasets"}
             </h2>
             <p className="subtext">
               {search
                 ? "Try a different title or clear your search."
-                : "Upload a CSV to explore its rows and columns. Your original file stays intact."}
+                : "Upload a CSV to preview its rows and columns."}
             </p>
-            {search ? (
-              <Button
-                variant="outline"
-                onClick={() =>
-                  void navigate({
-                    to: "/datasets",
-                    search: { page: 1, search: "" },
-                  })
-                }
-              >
+            {search && (
+              <Button variant="outline" onClick={() => go(1, "")}>
                 Clear search
               </Button>
-            ) : (
-              <UploadDialog label="Upload your first CSV" />
             )}
           </div>
         )}
         {data ? (
           <div className="table-footer">
-            <span>
-              {data.total === 0
-                ? "0 datasets"
-                : data.items.length === 0
-                  ? `No datasets on page ${page}`
-                  : `${(page - 1) * data.page_size + 1}-${Math.min(page * data.page_size, data.total)} of ${data.total} datasets`}
-            </span>
+            <span>Page {data.page}</span>
             <div className="flex gap-2">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Previous dataset page"
-                disabled={page <= 1}
-                onClick={() => go(page - 1)}
-              >
-                <ChevronLeft size={14} />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Next dataset page"
-                disabled={page * data.page_size >= data.total}
-                onClick={() => go(page + 1)}
-              >
-                <ChevronRight size={14} />
-              </Button>
+              <DatasetPageButtons
+                page={data.page}
+                hasNext={data.has_next}
+                name="dataset"
+                onPage={go}
+              />
             </div>
           </div>
         ) : null}
       </section>
-      <div className="workspace-note">
-        <ShieldCheck size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
-        <span>
-          Original files are preserved. Each upload has a stable version and
-          checksum.
-        </span>
-      </div>
     </>
   );
 }

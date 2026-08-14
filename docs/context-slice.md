@@ -7,8 +7,9 @@ It records supplied statements, interpretations, review actions, and qualificati
 Preparation creates proposals for review.
 It does not create an analysis authorization or prove causal claims.
 
-Source: [contracts](../backend/context/contracts.py), [domain operations](../backend/context/domain.py), [service](../backend/context/service.py).
+Sources are the [contracts](../backend/context/contracts.py), [domain operations](../backend/context/domain.py), and [application](../backend/context/application.py).
 User procedures are in the [user guide](user-guide.md#prepare-and-review-context).
+The [connection map](component-contracts.md#context-connections) describes how Chat and Analysis use the saved revisions.
 
 ## Input limits
 
@@ -85,30 +86,17 @@ The `related_to` view indexes shared participation.
 It is derived at retrieval time and omits withdrawn relationships.
 It does not create causal arrows.
 
-## Analysis brief
+## Applied question
 
-The optional `analysis_brief` belongs to the immutable context content.
-It contains the finalized question and exact supporting references.
+Initial preparation publishes a draft revision with source-linked proposals. A reviewer can confirm, correct, or leave those statements unresolved to create a curated revision. Applying a question records its exact text and the existing reviewed facts it needs on a saved revision.
 
-| Brief field | Meaning |
-| --- | --- |
-| `question` | The sole finalized question for analysis launch |
-| `target` | Bound source columns and meaning references |
-| `treatments` | Treatment identities, column bindings, meanings, and changes |
-| `comparison` | References defining the requested comparison |
-| `population`, `unit`, `timing` | Required study scope references |
-| `assumptions` | References to explicit conditional context |
-| `optional_unknowns` | Unresolved questions that do not supply facts |
-| `source` | Server-recorded application provenance |
+The review flow lets the user open the exact source passage, correct or add a statement, and reopen the saved correction. This is the acceptance standard for extraction. An imperfect proposal can be corrected before it enters the applied selection.
 
-Several columns can represent one variable.
-The brief does not contain a model-authored readiness flag.
-Backend [readiness](analysis-slice.md#applied-context-boundary) derives that result.
+The applied question selects exact outcome columns, exposure column groups or documented exposure events, and source keys for outcome meaning, scope, and timing. These keys can point to any reviewed field that supports the fact. One note can support multiple needs. Optional unknowns remain visible. Study and Design determine causal roles, assumptions, and methods from the frozen facts.
 
-Chat can propose the brief through Update context mode.
-Only Apply changes saves the proposal and selects its new revision.
-Proposal-local `edit:<index>` references resolve within that same Apply transaction.
+The existing `analysis_brief` wire and storage key carries the current question selection. Previously saved fixed-slot records remain readable with their original hashes. Context edits or new preparation revisions require a fresh Apply for the new revision. Intentionally selected historical revisions with an applied question use their own frozen evidence.
 
+Readiness verifies the selected identities, review and provenance, and declared conflicts. Chat proposes how the cited facts support the exact question for the user to review. The server cannot infer factual entailment or identify an effect from arbitrary prose.
 ## Exact retrieval
 
 The shared operation is `read_context(db, version_id, revision_id, keys)`.

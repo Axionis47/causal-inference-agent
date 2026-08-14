@@ -7,8 +7,7 @@ The saved schema is [web/openapi.json](../web/openapi.json).
 Frontend types are generated in [schema.d.ts](../web/src/lib/api/schema.d.ts).
 Do not edit either generated file to change backend behavior.
 
-The inventory below was generated from the application schema on 2026-11-10.
-It lists operation names and payload types rather than duplicating every field.
+The inventory lists operation names and payload types.
 Use OpenAPI for required properties, constraints, and response schemas.
 The host development API also exposes `/docs` and `/openapi.json` on port 8008.
 The container Caddy configuration proxies `/api`, not those documentation paths.
@@ -29,7 +28,7 @@ Use the typed client or a conventional HTTP client that computes that header.
 JSON requests use `application/json`.
 Dataset and source uploads use `multipart/form-data`.
 File downloads return bytes with a filename disposition.
-Legacy analysis events use `text/event-stream`. The new Analysis Run journal returns JSON.
+The Analysis Run journal returns JSON.
 
 | Rule | Contract |
 | --- | --- |
@@ -37,9 +36,7 @@ Legacy analysis events use `text/event-stream`. The new Analysis Run journal ret
 | Conflicting replay | A changed payload under the same identity conflicts |
 | Context writes | Supply the expected parent revision |
 | Chat sends | Supply the expected turn number |
-| Analysis launch | Supply the expected context revision and readiness fingerprint |
 | Start Analysis | Supply the server-issued applied-selection fingerprint and a submission UUID |
-| Approval | Supply the exact snapshot and current program hashes |
 | Background response | HTTP 202 confirms submission, not scientific acceptance |
 
 ## Operations
@@ -90,19 +87,6 @@ Successful status codes do not replace the operation's returned lifecycle status
 | `POST` | `/api/analysis-runs/{run_id}/execution/revoke` | `none` | 200 |
 | `GET` | `/api/conversations/{conversation_id}/analysis-results` | `none` | 200 |
 | `GET` | `/api/conversations/{conversation_id}/analysis-runs/{run_id}/artifacts/{artifact_id}/{version}` | `none` | 200 |
-| `GET` | `/api/conversations/{conversation_id}/analysis-readiness` | `none` | 200 |
-| `GET` | `/api/conversations/{conversation_id}/analyses` | `none` | 200 |
-| `POST` | `/api/conversations/{conversation_id}/analyses` | `PrepareAnalysis` | 202 |
-| `GET` | `/api/analyses/{run_id}` | `none` | 200 |
-| `POST` | `/api/analyses/{run_id}/approve` | `ApproveAnalysis` | 202 |
-| `POST` | `/api/analyses/{run_id}/retry` | `none` | 202 |
-| `POST` | `/api/analyses/{run_id}/reject` | `RejectAnalysis` | 200 |
-| `POST` | `/api/analyses/{run_id}/revise-program` | `RejectAnalysis` | 202 |
-| `GET` | `/api/analyses/{run_id}/events` | `none` | 200 |
-| `GET` | `/api/analyses/{run_id}/files/{filename}` | `none` | 200 |
-| `GET` | `/api/analyses/{run_id}/checkpoints/{receipt_id}/input` | `none` | 200 |
-| `GET` | `/api/analyses/{run_id}/agents/{agent_id}` | `none` | 200 |
-| `GET` | `/api/analyses/{run_id}/provider-attempts/{attempt_id}` | `none` | 200 |
 
 <!-- api-inventory:end -->
 
@@ -115,13 +99,8 @@ Successful status codes do not replace the operation's returned lifecycle status
 | `PrepareInput` | Selected context sources and expected base revision |
 | `SaveInput` | Submission identity, expected revision, edits, optional brief |
 | `StartInput` | Conversation identity, submission identity, and expected applied-selection fingerprint |
-| `PrepareAnalysis` | Submission identity, expected context revision, readiness fingerprint |
-| `ApproveAnalysis` | Exact `snapshot_hash` and `program_hash` |
-| `RejectAnalysis` | The same exact hashes and a review reason. Rejection stops the run; a program correction returns to computation with unchanged accepted study/design and spent allowances. Fresh approval is required. |
 
-An optional launch question must equal the applied brief question.
-A separate request field cannot replace the brief silently.
-Readiness is read-only and computed in the backend.
+Start Analysis binds the saved applied question. No separate question can replace it.
 
 ## Query and read behavior
 
@@ -141,56 +120,9 @@ They bind the exact version and revision in the path.
 An omitted key list reads the full context projection.
 Dependency expansion is defined by the [Context contract](context-slice.md#exact-retrieval).
 
-Analysis detail returns saved state, checkpoint views, tasks, programs, events, and available results.
-A historical run can return `read_only: true` while retaining its original lifecycle status.
-Consumers must honor both fields.
+## Journal and artifact access
 
-## SSE replay
-
-Endpoint: `GET /api/analyses/{run_id}/events`.
-
-The server starts after the larger of `after` and the `Last-Event-ID` header.
-Both represent a run-local event sequence.
-An invalid header cursor returns 400.
-
-Each persisted event uses the SSE event name `checkpoint`.
-Its JSON `kind` identifies the actual lifecycle event.
-Do not treat the transport name as proof that a checkpoint passed.
-
-```text
-id: 17
-event: checkpoint
-data: {"sequence":17,"stage":"target","kind":"gate_accepted",...}
-```
-
-This frame is illustrative, not a recorded event.
-The exact event object is `EventView` in OpenAPI.
-
-The stream sends keepalive comments while it waits.
-It sends a `settled` event at an approval pause or terminal state.
-A connection can end after approximately 240 polling iterations.
-Reconnect from the last received sequence.
-
-Use the sequence to deduplicate client delivery.
-Use the analysis view and accepted receipts for scientific progress.
-The server releases the request database connection before the long-lived stream.
-Each replay batch uses a short database session.
-
-## Artifact access
-
-Analysis downloads can expose these saved products when they exist:
-
-- `frozen-context.json`, `context.json`, and `trajectory.json`.
-- `snapshot.json` and `graph.json`.
-- `checkpoint-<receipt-id>.json`.
-- `program-<revision>.py` and `diagnostic-<index>.py`.
-- `review-rejection-<revision>.json`.
-- `execution-<revision>-<filename>` outputs.
-
-Missing products return 404.
-An unapproved run can have context and checkpoint artifacts without an execution result.
-The chat artifact catalogue is a separate bounded selection from this download surface.
-See [H13](component-contracts.md#h13-saved-analysis-to-chat).
+The events endpoint returns up to 32 ordered records after the supplied sequence. Use the last displayed sequence as `after` for the next page. The run detail provides the original selection, while Design, Coding and execution return current stage information. Chat loads published results by exact version in the original conversation. See [publication and reopen](experiment-live-results.md#publication-and-reopen).
 
 ## Errors
 
@@ -212,7 +144,7 @@ Do not parse message prose as a stable error-code enum.
 
 An HTTP error and a saved background-operation failure are different records.
 Inspect the returned operation status after an accepted background request.
-A provider 400 can be stored in a failed run even when the original launch returned 202.
+A provider failure can occur after the API returns a saved launch identity.
 
 ## Contract changes
 

@@ -1,22 +1,10 @@
-import { useMemo } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  useReactTable,
-  getCoreRowModel,
-  flexRender,
-  type ColumnDef,
-} from "@tanstack/react-table";
-import {
-  ArrowLeft,
-  Download,
-  ChevronLeft,
-  ChevronRight,
-  Table2,
-  Fingerprint,
-} from "lucide-react";
-import { api, fileSize } from "@/lib/api/client";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { Download, Table2, Fingerprint } from "lucide-react";
+import { api, datasetQuery, fileSize } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 import { ErrorMessage, Loading } from "@/components/feedback";
+import { DatasetPageButtons } from "./paging";
 
 function PreviewTable({
   columns,
@@ -27,36 +15,6 @@ function PreviewTable({
   rows: string[][];
   offset: number;
 }) {
-  const definitions = useMemo<ColumnDef<string[]>[]>(
-    () => [
-      {
-        id: "row-index",
-        header: "#",
-        cell: ({ row }) => offset + row.index + 1,
-      },
-      ...columns.map((name, index) => ({
-        id: String(index),
-        header: name,
-        accessorFn: (row: string[]) => row[index] ?? "",
-        cell: ({ getValue }: { getValue: () => unknown }) => {
-          const value = String(getValue());
-          return (
-            value || (
-              <span aria-label="Empty cell" className="text-muted-foreground">
-                ∅
-              </span>
-            )
-          );
-        },
-      })),
-    ],
-    [columns, offset],
-  );
-  const table = useReactTable({
-    data: rows,
-    columns: definitions,
-    getCoreRowModel: getCoreRowModel(),
-  });
   return (
     <div
       className="table-scroll"
@@ -67,34 +25,34 @@ function PreviewTable({
       <table className="dataset-table preview-table">
         <caption className="sr-only">Original CSV values</caption>
         <thead>
-          {table.getHeaderGroups().map((group) => (
-            <tr key={group.id}>
-              {group.headers.map((header) => (
-                <th key={header.id} scope="col">
-                  {flexRender(
-                    header.column.columnDef.header,
-                    header.getContext(),
-                  )}
-                </th>
-              ))}
-            </tr>
-          ))}
+          <tr>
+            <th scope="col">#</th>
+            {columns.map((name, column) => (
+              <th key={column} scope="col">
+                {name}
+              </th>
+            ))}
+          </tr>
         </thead>
         <tbody>
-          {table.getRowModel().rows.map((row) => (
-            <tr key={row.id}>
-              {row.getVisibleCells().map((cell) => (
-                <td
-                  key={cell.id}
-                  title={
-                    cell.column.id === "row-index"
-                      ? undefined
-                      : String(cell.getValue() ?? "")
-                  }
-                >
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                </td>
-              ))}
+          {rows.map((row, index) => (
+            <tr key={offset + index}>
+              <td>{offset + index + 1}</td>
+              {columns.map((_, column) => {
+                const value = row[column] ?? "";
+                return (
+                  <td key={column} title={value}>
+                    {value || (
+                      <span
+                        aria-label="Empty cell"
+                        className="text-muted-foreground"
+                      >
+                        ∅
+                      </span>
+                    )}
+                  </td>
+                );
+              })}
             </tr>
           ))}
         </tbody>
@@ -111,9 +69,7 @@ export function DatasetDetail({
   page: number;
 }) {
   const navigate = useNavigate();
-  const dataset = api.useQuery("get", "/api/datasets/{dataset_id}", {
-    params: { path: { dataset_id: datasetId } },
-  });
+  const dataset = useQuery(datasetQuery(datasetId));
   const preview = api.useQuery("get", "/api/datasets/{dataset_id}/preview", {
     params: { path: { dataset_id: datasetId }, query: { page, page_size: 25 } },
   });
@@ -126,14 +82,6 @@ export function DatasetDetail({
   }
   return (
     <>
-      <Link
-        to="/datasets"
-        search={{ page: 1, search: "" }}
-        className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-primary mb-7"
-      >
-        <ArrowLeft size={13} aria-hidden="true" />
-        Dataset library
-      </Link>
       {dataset.isPending ? (
         <Loading>Opening dataset...</Loading>
       ) : dataset.error ? (
@@ -159,15 +107,6 @@ export function DatasetDetail({
             </Button>
           </div>
           <div className="detail-meta">
-            <Link to="/datasets/$datasetId/chat/$versionId" params={{ datasetId, versionId: dataset.data.version.id }} search={{}} className="context-link">Open chat</Link>
-            <Link
-              to="/datasets/$datasetId/context/$versionId"
-              params={{ datasetId, versionId: dataset.data.version.id }}
-              search={{ section: "dataset" }}
-              className="context-link"
-            >
-              Open context workspace
-            </Link>
             <span>
               ROWS{" "}
               <strong>{dataset.data.version.row_count.toLocaleString()}</strong>
@@ -178,10 +117,6 @@ export function DatasetDetail({
             <span>
               SIZE <strong>{fileSize(dataset.data.version.size_bytes)}</strong>
             </span>
-            <span>
-              VERSION <strong>v{dataset.data.version.number}</strong>
-            </span>
-            <span className="text-primary">SOURCE PRESERVED</span>
           </div>
           <section className="panel" aria-labelledby="preview-heading">
             <div className="panel-heading">
@@ -219,26 +154,15 @@ export function DatasetDetail({
                   </span>
                   <div className="flex gap-2 items-center">
                     <span>Page {page}</span>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Previous preview page"
-                      disabled={page <= 1}
-                      onClick={() => go(page - 1)}
-                    >
-                      <ChevronLeft size={14} />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Next preview page"
-                      disabled={
-                        page * preview.data.page_size >= preview.data.total_rows
+                    <DatasetPageButtons
+                      page={preview.data.page}
+                      hasNext={
+                        preview.data.page * preview.data.page_size <
+                        preview.data.total_rows
                       }
-                      onClick={() => go(page + 1)}
-                    >
-                      <ChevronRight size={14} />
-                    </Button>
+                      name="preview"
+                      onPage={go}
+                    />
                   </div>
                 </div>
               </>

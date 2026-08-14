@@ -95,8 +95,15 @@ from backend.analysis_run.policy import (
     validate_window_key_coverage,
 )
 from backend.analysis_run.ports import FrozenInputs, RunRecord
-from backend.context.contracts import DatasetStatement, Relationship, brief_source_keys, statement_entries
-from backend.datasets.csv_data import CsvRepresentation
+from backend.context.contracts import (
+    DatasetStatement,
+    HistoricalBrief,
+    Relationship,
+    brief_source_keys,
+    selected_question,
+    statement_entries,
+)
+from backend.datasets.ports import CsvRepresentation
 
 
 class DesignYield(Exception):
@@ -151,7 +158,14 @@ class DesignController:
         self.brief = inputs.content.analysis_brief
         self.dataset_keys = {key for key in self.entries if key.startswith("dataset.")}
         self.question_keys = brief_source_keys(self.brief) if self.brief else set()
-        self.comparison_keys = sorted(set(self.brief.comparison.source_keys)) if self.brief else []
+        if isinstance(self.brief, HistoricalBrief):
+            self.comparison_keys = sorted(set(self.brief.comparison.source_keys))
+        else:
+            self.comparison_keys = sorted(
+                key for key in self.question_keys
+                if key.startswith("dataset.question.") and key in self.entries
+                and self.entries[key].status == "reviewed"
+            )
         self.links: dict[str, set[str]] = defaultdict(set)
         self.descriptions: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
         self.by_anchor: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -187,9 +201,10 @@ class DesignController:
                 if field in {"definition", "collection_time", "reference_period", "derivation", "missingness"}:
                     if outcome_safe(statement.value):
                         self.descriptions[cid].append((field, statement.value, key))
-        self.anchors = {cid for item in [*(self.brief.treatments if self.brief else []),
-                                        *([self.brief.target] if self.brief and self.brief.target else [])]
-                        for cid in item.column_ids}
+        question = selected_question(self.brief) if self.brief else None
+        self.anchors = set(question.outcome_columns) | {
+            cid for exposure in question.exposures for cid in exposure.column_ids
+        } if question else set()
 
     def _asked[T: BaseModel](
         self, version: int, state: DesignCheckpoint, work: str, schema: type[T],

@@ -25,13 +25,13 @@ If the result is uncertain after a reload, inspect the dataset list before you u
 
 Use **Data**, **Context**, and **Chat** in the workspace navigation to move between views.
 An open conversation also has an **Analysis** view.
-The dataset library remains available in the sidebar.
+Open **Dataset library** in the header to search or page through your datasets on any screen.
 
 ## Prepare and review context
 
 Precondition: A saved dataset is open.
 
-1. Select **Open context workspace**.
+1. Select **Context** in the workspace navigation.
 2. Add a text source, Markdown source, or pasted note.
 3. Select the sources for preparation.
 4. Start preparation.
@@ -57,7 +57,7 @@ A changed source or exhausted preparation needs a separate preparation.
 
 Precondition: A dataset or saved context revision is open.
 
-1. Select **Open chat** or **Open chat with this context**.
+1. Select **Chat** in the workspace navigation, or **Open chat with this context** from a saved revision.
 2. Create a conversation.
 3. Enter a question.
 4. Press Enter to send the message.
@@ -77,88 +77,33 @@ Inspect the resulting code, method, figure, and limitations.
 Use **Use in follow-up** to select a saved exploratory artifact for the next turn.
 
 Exploration can inspect the dataset before analysis.
-The analysis records prior exposure.
-The later diagnostic restrictions cannot undo information that a person has already seen.
+Treat any comparisons you have already inspected as prior information when interpreting the result.
 
-## Apply context changes and an analysis brief
+## Apply a causal question
 
-Precondition: The conversation has an appropriate context revision.
+Start from a saved Context revision. Initial extraction gives you proposed statements with citations. Review the relevant statements against their sources to save a curated revision.
 
-1. Select **Update context** mode.
-2. Discuss the intended question and any necessary context changes.
-3. Ask for an analysis brief with target, treatments, comparison, population, unit, and timing.
-4. Inspect the proposed edits and source references.
-5. Select **Apply changes** when the proposal is correct.
-6. Inspect the saved revision and readiness result.
+1. Select **Update context** in Chat.
+2. Ask to finalize your exact causal question using the reviewed facts. If a material detail is missing, discuss the smallest correction needed.
+3. Inspect the outcome, exposure, and supporting source links in the proposal. A documented policy event can serve as the exposure when the table has no exposure flag.
+4. Select **Apply changes** and open **Analysis** to review the applied question and Context Pack.
 
-Expected result: Apply saves the edits, brief, and chat context selection together.
-Discussion alone does not save changes.
-Earlier turns and analyses retain their previous context.
-
-| Readiness label | Meaning | Next action |
-| --- | --- | --- |
-| Needs context | Essential references or bindings are missing, unresolved, or inconsistent | Resolve the listed items before Run analysis |
-| Ready with assumptions | Required structure is present with recorded uncertainty | Inspect the uncertainty before Run analysis |
-| Ready | Required structure is present | Inspect the brief before Run analysis |
-
-Readiness does not prove identification or guarantee execution.
-An optional unknown role does not automatically prevent readiness.
+Apply saves the question, its evidence, any submitted edits, and the Chat selection together. Earlier turns and Runs keep their exact inputs.
 
 ## Start and inspect analysis
 
 1. Select **Analysis** in the workspace navigation and confirm the applied question and dataset version.
-2. Select **Start Analysis** to pin the original question, dataset version, and Context Pack.
-3. Open **Policy** to inspect the reviewed Design, including its effects, methods, and checks.
-4. Open **Coding** to follow generated implementation and independent synthetic verification.
-5. If live execution is enabled, open the saved verified result in Chat to discuss it.
+2. Check the [live execution setting](operations.md#configuration-reference) before selecting **Start Analysis**. A live run can execute after verification without a second prompt. The Run opens with its original question, dataset version, and Context Pack pinned.
+3. Open **Policy** to inspect the reviewed Design, including its effects, assumptions, methods, and checks.
+4. Open **Coding** to follow generated implementation and independent synthetic verification. A blocked verification displays the reason and withholds a live result.
+5. For a Run with live execution enabled, open the saved verified result in Chat from its Run inspector. Ask follow-up questions about the same saved artifact.
 
-[Design and Coding contract](experiment-design-handoff.md)
-
-## Review and approve the frozen analysis
-
-Precondition: The run reached `awaiting_approval`.
-
-1. Open the frozen scientific specification.
-2. Check every requested effect and contrast.
-3. Check the population, adjustment, exclusions, missingness, inference, and reporting rules.
-4. Inspect the graph, relied-upon assumptions, diagnostics, code, and review findings.
-5. Select **Approve frozen analysis** only when the exact packet is acceptable.
-
-Expected result: The application records approval for the displayed snapshot and program hashes.
-The worker executes that program against its approved inputs.
-
-If the program needs a correction, select **Request correction** and describe the problem.
-The computation agent revises it within the remaining allowance. Accepted study and design findings remain unchanged.
-To end the run, reject the displayed revision with a reason. The rejected packet remains saved.
-
-A programming repair exposes a new revision and its diff.
-Inspect the repair and approve it separately.
-The repair cannot change the frozen scientific design.
+The [Experiment Policy handoff](experiment-design-handoff.md) explains the Design and Coding contract.
 
 ## Inspect and discuss results
 
-Precondition: The selected run has saved result artifacts.
-
-1. Read the saved report and result chart.
-2. Download the result table, code, and numerical facts.
-3. Follow the result references to the frozen specification and assumptions.
-4. Select **Discuss these results in chat** and ask about the saved analysis.
-5. Inspect the reply's artifact references.
-
-Expected result: Chat discusses only the analysis references authorized for that turn.
-It can also discuss frozen context and failed checkpoints before a result exists.
-It must not describe a blocked run as a completed estimate.
+When a run publishes a result, select **Open verified result in Chat**. Check its version, methods, values and limitations before asking a follow-up question. The saved reply cites the supporting run. A new result can inform future messages. It cannot supply evidence to a turn that was already submitted.
 
 ## Resume after an interruption
 
-1. Reopen the saved dataset and conversation.
-2. Select the same analysis run.
-3. Inspect its current status and failure record.
-4. Use retry only if the interface marks the operation retryable.
-
-Expected result: Recovery preserves accepted work, failed attempts, budgets, and approvals.
-It does not create new scientific choices.
-
-Historical incompatible runs remain inspectable.
-Their execution and approval controls are unavailable.
-See [troubleshooting](operations.md#troubleshooting) for service and provider failures.
+Reopen the dataset and its saved conversation. Select **Analysis** and choose the run under **Saved Runs**. Use **Events** to inspect progress. A disconnected browser leaves the worker running. Starting another run creates a separate record. If execution is blocked, inspect the recorded reason before deciding whether to revise the study or start again.

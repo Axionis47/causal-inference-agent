@@ -12,10 +12,15 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from backend import model_access
-from backend.context import jobs
 from backend.context.contracts import COLUMN_FIELDS, DATASET_FIELDS, empty_content
 from backend.context.extraction import Assessment, Extraction, materialize
 from backend.db import engine
+from backend.integration.context import (
+    context_library,
+    mark_context_deliveries_failed,
+    run_context_preparation,
+)
+from backend.integration.datasets import dataset_reader
 from backend.models import ContextPreparation, ContextRevision, SourceMaterial
 
 SOURCE = "Each row is a pupil. Café 🧪.\r\nCourse completion was voluntary before the exam.\r\nScore is the exam mark, from 0 to 100.\r\n"
@@ -116,7 +121,7 @@ def prepared(owner, monkeypatch):
     response = owner.post(base + "/preparations", json=body)
     assert response.status_code == 202, response.text
     operation = response.json()
-    jobs.process(UUID(operation["id"]))
+    run_context_preparation(UUID(operation["id"]))
     status = owner.get(base + "/preparations/" + operation["id"]).json()
     assert status["status"] == "succeeded", status
     revision = owner.get(base + "/revisions/" + status["result_revision_id"]).json()
@@ -158,6 +163,32 @@ def test_source_and_keyed_revision_roundtrip(prepared, monkeypatch):
     )
 
 
+def test_exact_revision_keeps_saved_display_distinct_from_normalized_content(owner):
+    from backend.context.persistence import NewRevision
+    from backend.context.postgres import PostgresContext
+    from backend.fingerprints import fingerprint
+    from backend.integration.context import context_revision_reader
+
+    version_id = UUID(dataset(owner)["version"]["id"])
+    with Session(engine()) as db:
+        version = dataset_reader(db).find_bound_version(version_id)
+        content = empty_content(version_id, list(version.columns)).model_dump(mode="json")
+        content["dataset"].pop("qualifications")
+        repository = PostgresContext(db)
+        pack = repository.lock_pack(version_id)
+        identity = uuid4()
+        repository.append_revision(
+            pack, None, NewRevision(identity, uuid4(), "f" * 64, version.owner_id, content, [], "draft")
+        )
+        db.commit()
+        bound = context_revision_reader(db).require_revision(version_id, identity)
+    assert (bound.version_id, bound.revision_id) == (version_id, identity)
+    assert bound.saved_display.content == content
+    assert bound.saved_display.hash == fingerprint(content)
+    assert bound.content.dataset.qualifications == {}
+    assert fingerprint(bound.content.model_dump(mode="json")) != bound.saved_display.hash
+
+
 def test_structural_correction_is_bounded_and_recorded(owner, monkeypatch):
     data = dataset(owner)
     base = f"/api/versions/{data['version']['id']}/context"
@@ -182,7 +213,7 @@ def test_structural_correction_is_bounded_and_recorded(owner, monkeypatch):
         },
     )
     operation_id = UUID(response.json()["id"])
-    jobs.process(operation_id)
+    run_context_preparation(operation_id)
     with Session(engine()) as db:
         operation = db.get(ContextPreparation, operation_id)
         assert operation.status == "succeeded" and operation.calls == invocation == 3
@@ -254,10 +285,10 @@ def test_failed_delivery_is_visible_and_cannot_overwrite_a_retry(owner):
     identity = UUID(response.json()["id"])
     with Session(engine()) as db:
         old_job = db.get(ContextPreparation, identity).job_id
-    jobs.mark_failed_deliveries([old_job])
+    mark_context_deliveries_failed([old_job])
     assert owner.get(base + "/preparations/" + str(identity)).json()["status"] == "failed"
     assert owner.post(base + "/preparations/" + str(identity) + "/retry").status_code == 202
-    jobs.mark_failed_deliveries([old_job])
+    mark_context_deliveries_failed([old_job])
     current = owner.get(base + "/preparations/" + str(identity)).json()
     assert current["status"] == "queued" and current["calls"] == 0
 
@@ -310,6 +341,10 @@ def test_multiple_sources_append_without_resetting_review(prepared):
         },
     ).json()
     extra = source(client, base, SOURCE.replace("pupil", "household"))
+    workspace = client.get(base).raise_for_status().json()
+    assert workspace["current_revision_id"] == reviewed["id"]
+    assert set(workspace["current_source_ids"]) == reviewed["sources"].keys()
+    assert extra["id"] in {s["id"] for s in workspace["sources"]}
     run = client.post(
         base + "/preparations",
         json={
@@ -318,9 +353,12 @@ def test_multiple_sources_append_without_resetting_review(prepared):
             "source_ids": [extra["id"]],
         },
     ).json()
-    jobs.process(UUID(run["id"]))
+    run_context_preparation(UUID(run["id"]))
     status = client.get(base + "/preparations/" + run["id"]).json()
     new = client.get(base + "/revisions/" + status["result_revision_id"]).json()
+    workspace = client.get(base).raise_for_status().json()
+    assert workspace["current_revision_id"] == new["id"]
+    assert set(workspace["current_source_ids"]) == new["sources"].keys()
     assert len(new["sources"]) == 2
     assert len(new["content"]["dataset"]["observations"]) == 2
     for sid, claim in reviewed["content"]["dataset"]["observations"].items():
@@ -331,6 +369,7 @@ def test_cross_owner_and_cross_version_access(prepared):
     client, base, material, _, operation, revision = prepared
     other_dataset = dataset(client)
     other_base = f"/api/versions/{other_dataset['version']['id']}/context"
+    assert client.get(other_base).raise_for_status().json()["current_source_ids"] == []
     assert client.get(other_base + "/revisions/" + revision["id"]).status_code == 404
     assert client.get(other_base + "/sources/" + material["id"]).status_code == 404
     assert (
@@ -410,16 +449,16 @@ def test_failed_call_resume_and_budget(prepared, monkeypatch):
         return scripted(schema, system, payload, model)
 
     monkeypatch.setattr(model_access, "structured", model_double(fail_assessment))
-    jobs.process(UUID(run_id))
+    run_context_preparation(UUID(run_id))
     failed = client.get(base + "/preparations/" + run_id).json()
     assert failed["status"] == "failed" and failed["calls"] == 2
     assert client.get(base).json()["current_revision_id"] == revision["id"]
     monkeypatch.setattr(model_access, "structured", model_double(scripted))
     assert client.post(base + "/preparations/" + run_id + "/retry").status_code == 202
-    jobs.process(UUID(run_id))
+    run_context_preparation(UUID(run_id))
     done = client.get(base + "/preparations/" + run_id).json()
     assert done["status"] == "succeeded" and done["calls"] == 3
-    jobs.process(UUID(run_id))
+    run_context_preparation(UUID(run_id))
     assert client.get(base + "/preparations/" + run_id).json()["calls"] == 3
 
 
@@ -442,7 +481,7 @@ def test_stale_preparation_does_not_overwrite_edits(prepared):
             "leave_remaining_unresolved": True,
         },
     ).json()
-    jobs.process(UUID(run["id"]))
+    run_context_preparation(UUID(run["id"]))
     status = client.get(base + "/preparations/" + run["id"]).json()
     assert status["status"] == "failed" and "Context changed" in status["error"]
     assert client.get(base).json()["current_revision_id"] == changed["id"]
@@ -497,7 +536,7 @@ def test_invalid_model_citations_and_assessment_do_not_publish(owner, monkeypatc
         base + "/preparations",
         json={"submission_id": str(uuid4()), "expected_revision_id": None, "source_ids": [material["id"]]},
     ).json()
-    jobs.process(UUID(run["id"]))
+    run_context_preparation(UUID(run["id"]))
     result = owner.get(base + "/preparations/" + run["id"]).json()
     assert result["status"] == "failed" and result["stage"] == "rejected"
     assert owner.get(base).json()["current_revision_id"] is None
@@ -506,33 +545,30 @@ def test_invalid_model_citations_and_assessment_do_not_publish(owner, monkeypatc
 def test_preparation_and_queue_are_one_transaction(owner, monkeypatch):
     from sqlalchemy import select, text
 
-    from backend.context import service
     from backend.context.contracts import PrepareInput
+    from backend.context.delivery import ProcrastinateContextQueue
     from backend.main import app
-    from backend.models import ContextPack, DatasetVersion, User
+    from backend.models import ContextPack
     from backend.storage import files
 
     data = dataset(owner)
     version_id = UUID(data["version"]["id"])
     base = f"/api/versions/{version_id}/context"
     material = source(owner, base)
-    enqueue = jobs.enqueue
+    enqueue = ProcrastinateContextQueue.enqueue
 
-    def fail_after_queue(db, identity):
-        enqueue(db, identity)
+    def fail_after_queue(queue, identity):
+        enqueue(queue, identity)
         raise RuntimeError("crash before commit")
 
-    monkeypatch.setattr(jobs, "enqueue", fail_after_queue)
+    monkeypatch.setattr(ProcrastinateContextQueue, "enqueue", fail_after_queue)
     with Session(engine()) as db:
         before = db.scalar(text("SELECT count(*) FROM procrastinate_jobs"))
-        version = db.get(DatasetVersion, version_id)
-        user = db.scalar(select(User).where(User.email == "owner@example.com"))
+        version = dataset_reader(db).find_bound_version(version_id)
+        assert version is not None
         with pytest.raises(RuntimeError):
-            service.prepare(
-                db,
-                app.dependency_overrides[files](),
+            context_library(db, app.dependency_overrides[files]()).prepare(
                 version,
-                user.id,
                 PrepareInput(
                     submission_id=uuid4(), expected_revision_id=None, source_ids=[UUID(material["id"])]
                 ),
@@ -564,12 +600,12 @@ def test_interrupted_worker_resumes_saved_step_and_enforces_budget(prepared, mon
 
     monkeypatch.setattr(model_access, "structured", model_double(interrupted))
     with pytest.raises(KeyboardInterrupt):
-        jobs.process(UUID(run["id"]))
+        run_context_preparation(UUID(run["id"]))
     with Session(engine()) as db:
         record = db.get(ContextPreparation, UUID(run["id"]))
         assert record.calls == 2 and "extract" in record.steps
     monkeypatch.setattr(model_access, "structured", model_double(scripted))
-    jobs.process(UUID(run["id"]))
+    run_context_preparation(UUID(run["id"]))
     done = client.get(base + "/preparations/" + run["id"]).json()
     assert done["status"] == "succeeded" and done["calls"] == 3
     # A separate interrupted job with all four reservations used cannot make another call.
@@ -590,7 +626,7 @@ def test_interrupted_worker_resumes_saved_step_and_enforces_budget(prepared, mon
         )
         db.commit()
     monkeypatch.setattr(model_access, "structured", model_double(lambda *args: pytest.fail("budget exceeded")))
-    jobs.process(UUID(run["id"]))
+    run_context_preparation(UUID(run["id"]))
     assert client.get(base + "/preparations/" + run["id"]).json()["status"] == "failed"
 
 

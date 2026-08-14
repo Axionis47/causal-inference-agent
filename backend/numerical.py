@@ -1,6 +1,5 @@
 """Pure numerical citation checks, with no feature or persistence dependencies."""
 
-import ast
 import math
 import re
 from collections.abc import Mapping
@@ -28,36 +27,6 @@ def numbers(text: str) -> list[float]:
 def source_values(value: Any) -> list[float]:
     """The exact numeric operands a source can support, without interpreting words."""
     return numbers(value) if isinstance(value, str) else [float(value)]
-
-
-def program_literals(source: str, code: str) -> dict[str, Any]:
-    """Expose constants in a selected program as code evidence, never computed facts."""
-    result: dict[str, Any] = {}
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return result
-    signed = {
-        node.operand: node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub))
-    }
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Constant)
-            and isinstance(node.value, (int, float))
-            and not isinstance(node.value, bool)
-        ):
-            value = float(node.value)
-            if node in signed and isinstance(signed[node].op, ast.USub):
-                value = -value
-            if math.isfinite(value):
-                result[f"{source}.line_{node.lineno}_{node.col_offset}"] = {
-                    "basis": "program_literal_not_result",
-                    "value": value,
-                    "line": node.lineno,
-                }
-    return result
 
 
 def bind_literals[T: NumericalText](reply: T, prespecified: dict[str, str]) -> T:

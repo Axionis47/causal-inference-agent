@@ -1,7 +1,8 @@
-"""Shared durable delivery application. Integration registers Chat and Analysis deliveries; Context owns its preparation task."""
+"""Shared durable delivery application. Integration registers capability deliveries."""
 
 import procrastinate
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
 
 from backend.config import settings
 
@@ -13,3 +14,11 @@ def dsn() -> str:
 
 
 app = procrastinate.App(connector=procrastinate.PsycopgConnector(conninfo=dsn()))
+
+
+def defer_job(db: Session, *, task: str, queue: str, lock: str, **payload: str) -> int:
+    """Enqueue on the active database transaction without committing it."""
+    connection = db.connection().connection.driver_connection
+    return int(app.configure_task(
+        name=task, queue=queue, lock=lock, connection=connection, allow_unknown=True,
+    ).defer(**payload))

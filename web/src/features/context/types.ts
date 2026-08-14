@@ -1,13 +1,12 @@
 import type { components } from "@/lib/api/schema";
 export type Workspace = components["schemas"]["WorkspaceView"];
-export type Content = components["schemas"]["ContextContent"];
-export type Claim = components["schemas"]["Statement"];
-export type DatasetClaim = components["schemas"]["DatasetStatement"];
+type Content = components["schemas"]["ContextContent"];
+type Claim = components["schemas"]["Statement"];
+type DatasetClaim = components["schemas"]["DatasetStatement"];
 export type Concept = components["schemas"]["Concept"];
 export type Relation = components["schemas"]["Relationship"];
 export type Citation = components["schemas"]["Citation"];
 export type Edit = components["schemas"]["ContextEdit"];
-export type EditStatement = components["schemas"]["EditStatement"];
 export type Source = components["schemas"]["SourceView"];
 export type Read = components["schemas"]["RetrievedContext"];
 export type Entry = {

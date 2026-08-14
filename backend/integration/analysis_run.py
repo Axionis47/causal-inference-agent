@@ -3,7 +3,6 @@
 from dataclasses import asdict, fields
 from uuid import UUID
 
-from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,17 +17,15 @@ from backend.analysis_run.ports import (
     RunRecord,
     SourceRef,
 )
-from backend.chat.service import active_revision, owned
-from backend.context.contracts import ContextContent
-from backend.context.service import owned_version, revision_record, revision_sources
+from backend.chat.ports import ChatNotFound, ConversationScope
+from backend.context.ports import ContextNotFound
+from backend.integration.context import context_library
+from backend.integration.datasets import dataset_reader
 from backend.integration.experiment_delivery import enqueue_design
 from backend.models import (
-    Conversation,
     ExperimentDesignState,
     ExperimentEvent,
     ExperimentRun,
-    RevisionSource,
-    SourceMaterial,
 )
 from backend.storage import LocalFiles
 
@@ -44,53 +41,44 @@ class ExperimentTransaction:
         self.db = db
         self.storage = storage
 
-    def conversation(self, owner: UUID, identity: UUID, *, lock: bool = False) -> ConversationRef:
+    def _scope(self, owner: UUID, identity: UUID, *, lock: bool = False) -> ConversationScope:
+        from backend.integration.chat import conversation_scope_reader
+
         try:
-            conversation = owned(self.db, owner, identity, lock=lock)
-        except HTTPException as error:
-            if error.status_code == 404:
-                raise RunNotFound("Conversation not found.") from None
-            raise
-        return ConversationRef(conversation.id, conversation.version_id)
+            return conversation_scope_reader(self.db).read(owner, identity, lock=lock)
+        except ChatNotFound:
+            raise RunNotFound("Conversation not found.") from None
+
+    def conversation(self, owner: UUID, identity: UUID, *, lock: bool = False) -> ConversationRef:
+        scope = self._scope(owner, identity, lock=lock)
+        return ConversationRef(scope.id, scope.version_id)
 
     def applied(self, owner: UUID, conversation: ConversationRef) -> FrozenInputs | None:
-        row = self.db.get(Conversation, conversation.id)
-        assert row is not None
-        revision = active_revision(self.db, row)
-        return None if revision is None else self.frozen(owner, conversation.version_id, revision)
+        scope = self._scope(owner, conversation.id)
+        revision = scope.context_revision_id
+        return None if revision is None else self.frozen(owner, scope.version_id, revision)
 
     def frozen(self, owner: UUID, version_id: UUID, revision_id: UUID) -> FrozenInputs:
+        version = dataset_reader(self.db).find_owned_version(owner, version_id)
+        if version is None or version.version_number is None:
+            raise RunNotFound("Frozen inputs not found.")
         try:
-            version = owned_version(self.db, owner, version_id)
-            revision = revision_record(self.db, version_id, revision_id)
-        except HTTPException as error:
-            if error.status_code == 404:
-                raise RunNotFound("Frozen inputs not found.") from None
-            raise
-        sources = {
-            source.id: SourceRef(source.id, source.title, source.sha256)
-            for source in revision_sources(self.db, revision)
-        }
+            revision = context_library(self.db, self.storage).revision(version_id, revision_id)
+        except ContextNotFound:
+            raise RunNotFound("Frozen inputs not found.") from None
         return FrozenInputs(
-            DatasetRef(version.id, version.dataset_id, version.number, version.sha256, tuple(version.columns)),
+            DatasetRef(version.id, version.dataset_id, version.version_number, version.sha256, version.columns),
             ContextRef(revision.id, revision.pack_id, revision.number, revision.schema_version),
-            ContextContent.model_validate(revision.content),
-            sources,
+            revision.content,
+            {source.id: SourceRef(source.id, source.title, source.sha256) for source in revision.sources.values()},
         )
 
     def source_text(self, version_id: UUID, revision_id: UUID, source_id: UUID) -> str:
-        source = self.db.scalar(
-            select(SourceMaterial)
-            .join(RevisionSource, RevisionSource.source_id == SourceMaterial.id)
-            .where(
-                RevisionSource.revision_id == revision_id,
-                SourceMaterial.version_id == version_id,
-                SourceMaterial.id == source_id,
-            )
-        )
-        if source is None:
+        context = context_library(self.db, self.storage)
+        revision = context.revision(version_id, revision_id)
+        if str(source_id) not in revision.sources:
             raise OSError("Frozen evidence refers to a source outside its Context Pack.")
-        return self.storage.read(source.storage_key, source.sha256).decode("utf-8")
+        return context.source_text(version_id, source_id).text
 
     def submission(self, owner: UUID, conversation_id: UUID, submission_id: UUID) -> RunRecord | None:
         return _record(self.db.scalar(select(ExperimentRun).where(

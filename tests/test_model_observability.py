@@ -8,7 +8,6 @@ from google.genai import types
 from pydantic import BaseModel, ValidationError
 
 from backend import model_access
-from backend.analysis import provider
 
 
 class Reply(BaseModel):
@@ -35,10 +34,11 @@ def client(monkeypatch, provider_response):
     class Client:
         def __init__(self, **kwargs):
             assert kwargs["http_options"].retry_options.attempts == 1
+            self.http_options = kwargs["http_options"]
             self.models = SimpleNamespace(generate_content=self.generate)
 
         def generate(self, **kwargs):
-            calls.append(kwargs)
+            calls.append({**kwargs, "http_options": self.http_options})
             if isinstance(provider_response, Exception):
                 raise provider_response
             return provider_response
@@ -142,29 +142,10 @@ def test_plain_model_and_legacy_error_mocks_keep_existing_fallback_contract():
     assert model_access.response_artifacts(invalid) == ('{"count":', {})
 
 
-@pytest.mark.parametrize("limit,budget", [(4096, 1024), (8192, 2048), (16384, 2048)])
-def test_explicit_analysis_allocation_matches_provider_config_and_observation(monkeypatch, limit, budget):
-    configured = provider.thinking_config("gemini-2.5-flash", limit)
-    assert configured == {"thinking_budget": budget, "include_thoughts": False}
-    calls = client(monkeypatch, response('{"count":7}'))
-    value = model_access.structured(model_access.prepare(Reply, "A typed test", {}, "gemini-2.5-flash",
-                                    max_output_tokens=limit, thinking_budget=configured["thinking_budget"]))
-    sent = calls[0]["config"]
-    assert sent.max_output_tokens == limit
-    assert sent.thinking_config.model_dump(exclude_none=True) == configured
-    metrics = model_access.response_artifacts(value)[1]
-    assert metrics["thinking_config"] == configured and metrics["thinking_limit_kind"] == "soft"
-    assert metrics["output_limit"] == limit and len(calls) == 1
 
 
-@pytest.mark.parametrize("model", ["gemini-2.5-pro", "gemini-2.5-flash-lite", "publishers/google/models/gemini-2.5-flash"])
-def test_allocation_only_recognizes_supported_text_models(model):
-    assert provider.thinking_config(model, 8192) == {"thinking_budget": 2048, "include_thoughts": False}
 
 
-@pytest.mark.parametrize("model", ["gemini-3-flash", "gemini-2.5-flash-image", "unconfigured-model"])
-def test_other_model_families_receive_no_automatic_thinking_allocation(model):
-    assert provider.thinking_config(model, 8192) is None
 
 
 @pytest.mark.parametrize("model,limit,budget", [("gemini-3-flash", 8192, 2048), ("gemini-2.5-flash", 1024, 1024)])

@@ -4,22 +4,25 @@
 
 This document describes the current implementation.
 It separates runtime components, domain ownership, and code dependencies.
+The [engineering decisions](engineering-decisions.md) explain the rationale with a column example and the chat loop.
 The [component contracts](component-contracts.md) define handoffs between components.
 The [data model](data-model.md) defines durable records.
 
-## Primary Analysis workflow
+## Analysis Runs
 
-The **Analysis** link opens the Experiment Run workspace. Start Analysis binds the
-applied question, dataset version, and Context Pack. Design seals the reviewed
-scientific policy. Coding generates Python for that policy and checks it against
-an independent synthetic reference in the enforcing sandbox. A verified program
-can execute on the authorized projection and publish a saved result for Chat.
+The **Analysis** tab reads the run list from `/api/analysis-runs`. Start Analysis binds the
+applied question, dataset version, and Context Pack to the Run. Design seals a
+reviewed scientific policy. Coding reopens its exact digest and generates Python
+against the pinned libraries. Independent synthetic checks run in the enforcing
+sandbox before an authorized Run can apply the verified program to its approved
+projection. The published result remains available to Chat by Run and artifact
+identity.
 
-`backend/analysis_run` owns the Run and policy contracts. Integrations wire the
-Design, Coding, and live worker jobs. Historical registered analyses remain
-available from their saved links.
+The Experiment Analysis domain lives in `backend/analysis_run`. Integration
+connects it to Dataset and Context read ports, durable Design and Coding
+deliveries, and the sandbox. Chat resolves published artifacts by exact run, artifact and version.
 
-[Design and Coding handoff](experiment-design-handoff.md) · [Live results](experiment-live-results.md)
+[Policy and Coding contracts](experiment-design-handoff.md) · [Trusted execution](experiment-live-results.md)
 
 ## Runtime structure
 
@@ -47,169 +50,72 @@ The API accepts requests and reads saved state.
 Long model workflows run in the worker.
 Browser disconnection does not cancel a queued job.
 Context preparation uses a bounded worker loop without LangGraph.
-Chat and analysis use LangGraph with PostgreSQL checkpoints.
+Chat uses LangGraph with PostgreSQL checkpoints. Design persists progress in its own versioned record.
 
 ## Component ownership
 
-| Component | Entry points | Owns | Does not own |
-| --- | --- | --- | --- |
-| Account | `backend/auth.py` | Password verification and sessions | Dataset or scientific decisions |
-| Dataset | `backend/datasets/routes.py`, `service.py` | Upload, owner queries, preview | Scientific meaning of columns |
-| Context | `backend/context/routes.py`, `service.py`, `domain.py` | Sources, keyed statements, revisions, retrieval | Analysis conclusions or approvals |
-| Chat | `backend/chat/routes.py`, `service.py`, `graph.py` | Conversation turns, context proposals, artifact discussion | In-place edits to a running analysis |
-| Analysis | `backend/analysis/routes.py`, `service.py`, `agents.py` | Readiness, bounded agents, handoffs, approval, execution, reporting | New supplied context after launch |
-| Model access | `backend/model_access.py` | Generic schema encoding, prepared requests, transport, validation, telemetry | Scientific schema policy or final acceptance |
-| Storage | `backend/storage.py` | Immutable byte publication and checksum reads | Semantic interpretation |
-| Queue | `backend/jobs.py`, `backend/integration/worker.py` | Job delivery and recovery scheduling | Scientific authority |
-| Persistence | `backend/models.py`, `migrations/` | Relational schema and database invariants | UI state |
-| Execution | `backend/execution/runner.py`, `docker/` | Restricted Python execution and receipts | Approval or causal redesign |
-| Integration | `backend/integration/` | HTTP and worker dependency assembly | Scientific records or policy |
+The [HTTP assembly](../backend/integration/http.py) supplies adapters to feature routers. [Worker registrations](../backend/integration/worker.py) bind queue names to application operations. Authentication and ownership checks remain server-side.
 
-Paths in a row share the stated package prefix.
-Chat and Analysis call the shared Execution adapter.
-The Docker runner and its numerical environment retain their existing runtime identity.
+## Dataset ports and adapters
+
+FastAPI translates the browser's dataset requests into use cases in `backend/datasets/application.py`.
+Those use cases coordinate CSV inspection, identity, immutable source publication, and persistence through
+repository and source store ports. Integration supplies the PostgreSQL adapter and private file store.
+
+Intake and preview share the strict UTF-8 CSV reader. Intake validates the complete file and stores its
+original bytes. Preview and download resolve the initial version and its private source key in one
+owner-scoped lookup, then verify the original bytes against the saved checksum.
+The permanent header link opens the Dataset library on desktop and mobile. The library owns search and
+paging through the URL and enables Next from the API's next-page flag. Preview renders a native table and
+shares paging buttons with the library.
+
+Context, Chat, and Analysis consume the typed dataset port. Integration binds it to the request or worker
+session. The callers receive version values and verified bytes. The PostgreSQL adapter owns queries against
+dataset records, including locks taken on behalf of a caller's transaction.
+See [dataset intake and read connections](component-contracts.md#h02-intake-to-storage-and-database)
+for the API, worker, and downstream entry points.
+
+## Context ports and adapters
+
+The [Context application](../backend/context/application.py) stages source, review, and preparation writes on the caller's transaction.
+[PostgresContext](../backend/context/postgres.py) owns the Context tables and version locks.
+The file store verifies original bytes and the queue adapter defers preparation on the same connection as the database write.
+The [preparation worker](../backend/context/preparation.py) saves model reservations and completed steps before continuing.
+[Integration](../backend/integration/context.py) binds the adapters to each request or worker session.
+
+Chat consumes `ChatContext` for exact revision reads, proposal validation, and staging an applied revision.
+It commits the result with its own conversation selection.
+Analysis opens the exact saved revision through the [launch transaction](../backend/integration/analysis_run.py). The evidence reader stays bound to that revision.
+See [Context connections](component-contracts.md#context-connections) for the callers and entry points.
+
+## Chat ports and adapters
+
+[ChatApplication](../backend/chat/application.py) owns the authenticated conversation operations.
+[PostgresChat](../backend/chat/postgres.py) implements the repository and worker journal. It owns record mapping, conversation locks, and the worker's per-turn advisory lock.
+[Chat integration](../backend/integration/chat.py) binds the repository, Datasets and Context ports, the Analysis discussion reader, and delivery and artifact adapters to the caller's session.
+Apply stages a Context revision and a Chat selection in one transaction. Analysis launch reads through [ConversationScopeReader](../backend/chat/ports.py) under the same conversation lock until its run and delivery are committed.
+
+[ChatTurnProcessor](../backend/chat/worker.py) owns trace and checkpoint setup.
+The three [graph nodes](../backend/chat/graph.py) call the [Chat workflow](../backend/chat/workflow.py) with detached turn state and model, runner, and verified file interfaces.
+The journal persists consumed calls and receipts. The existing LangGraph thread stores node progress separately.
+See [Chat connections](component-contracts.md#chat-connections) for callers and transaction ownership.
 
 ## Analysis module boundaries
 
-| Module | Responsibility |
+| Owner | Responsibility |
 | --- | --- |
-| `contracts.py` | Typed scientific decisions, public views, and receipts |
-| `readiness.py` | Structural checks of the applied analysis brief |
-| `authority.py` | Claim admission and scoped assumption activation |
-| `registration.py` | Registration of proposed assumptions and dependencies |
-| `authority_view.py` | Derived inspector view of recorded authority decisions |
-| `checkpoints.py` | Read-only historical checkpoint definitions and receipt views |
-| `tasks.py` | Read-only historical task and attempt views |
-| `agent_runtime.py`, `agent_store.py` | Native tool loops, durable reservations, receipts, budgets, and immutable handoffs |
-| `agent_study.py`, `agent_design.py`, `agent_computation.py`, `agent_report.py` | Four stage-specific workspaces and typed submissions |
-| `agent_review.py` | Isolated evidence readers and independent reviews |
-| `packets.py` | Bounded evidence assembly and downstream claim selection |
-| `references.py`, `effect_references.py` | Exact reference handles and accepted effect selection |
-| `contrasts.py` | Typed comparison consistency |
-| `lineage.py` | Diagnostic access decisions and projection rules |
-| `domain.py` | Scientific consistency and deterministic validation |
-| `code_checks.py` | Static program validation |
-| `reporting.py` | Result manifest and reporting validation |
-| `agents.py` | Four-agent orchestration, approval pause, execution, and recovery |
-| `artifacts.py`, `discussion.py` | Saved catalogue, bound discussion views, file validation, and evidence classification |
-| `records.py` | Program revisions and approval hashes |
-| `provider.py` | Scientific schema choices, reference restoration, and thinking policy |
-| `service.py` | Owner operations and public state projections |
-| `delivery.py` | Atomic queue submission on the caller session |
-| `jobs.py` | Worker execution ownership and domain recovery |
-| `routes.py` | Authenticated HTTP parsing and response delivery |
-
-These modules cooperate through typed records and saved receipts.
-A receipt is authoritative only under the applicable acceptance rules.
-A raw model response is not an accepted decision.
+| [Launch application](../backend/analysis_run/application.py) | Verify the selection under lock, bind inputs and recover an identical submission |
+| [Evidence](../backend/analysis_run/evidence.py) | Page exact frozen records and preserve content hashes |
+| [Design](../backend/analysis_run/design.py) and [policy](../backend/analysis_run/policy.py) | Record design decisions, assess objections and validate the scientific contract |
+| [Handoffs](../backend/analysis_run/handoffs.py) | Reopen the precise policy revision and check supporting evidence |
+| [Coding](../backend/integration/experiment_coding.py) | Author and independently verify a candidate against synthetic inputs |
+| [Live execution](../backend/integration/experiment_live.py) | Authorize the exact candidate, check revocation, record completion and publish one versioned artifact |
+| [Discussion](../backend/integration/experiment_discussion.py) | Supply the verified results bound to a conversation at message submission |
 
 ## Frontend boundaries
 
-| Location | Responsibility |
-| --- | --- |
-| `web/src/app/` | Router, providers, authenticated shell, lazy feature loading |
-| `web/src/features/auth/` | Login form |
-| `web/src/features/datasets/` | Library, upload, preview, dataset navigation |
-| `web/src/features/context/` | Sources, revisions, statement editing, analysis brief display |
-| `web/src/features/chat/` | Conversation workspace, composer, exploratory artifacts |
-| `web/src/features/analysis/` | Question, stage progress, approvals, results, and optional technical inspection |
-| `web/src/components/ui/` | Shared accessible controls |
-| `web/src/lib/api/` | Generated contracts and typed API clients |
-| `web/src/styles.css` | Shared terminal-style tokens and layout rules |
+[The router](../web/src/app/router.tsx) loads Chat and Analysis Runs independently. [Workspace navigation](../web/src/app/workspace-navigation.tsx) carries the selected conversation. TanStack Query owns server views. URLs identify saved runs, inspector sections and exact result versions. Forms own pending edits.
 
-The application conversation page composes Chat and Analysis.
-Chat supplies display state through one typed side-panel slot.
-The slot includes conversation identity, context selection, pending context changes, and selected analysis.
-Chat and analysis reuse the context brief display.
-These are presentation dependencies.
-They do not transfer scientific decision ownership to the frontend.
+The [Analysis workspace](../web/src/features/analysis-run/workspace.tsx) displays the current selection above the saved run. Each inspector read uses the saved run ID. A Chat citation opens that inspector. The [verified results view](../web/src/features/chat/verified-results.tsx) retrieves the exact published artifact within Chat.
 
-## State ownership
-
-| State | Owner | Persistence |
-| --- | --- | --- |
-| Remote records and request status | TanStack Query | Backend remains authoritative |
-| Selected dataset, conversation, revision, analysis, workspace view, context return destination | TanStack Router | URL |
-| Unsaved form edits | React Hook Form | Browser form state |
-| Open inspector, mobile menu, selected follow-up files | Local React state | Browser session |
-| Context, transcript, scientific decisions | Domain modules | PostgreSQL and immutable files |
-| Workflow position | LangGraph | PostgreSQL checkpointer |
-| Job delivery state | Procrastinate | PostgreSQL queue tables |
-| Diagnostic traces | LangSmith | External trace service when enabled |
-
-A page refresh can discard unsaved browser state.
-It must not change saved scientific inputs.
-The frontend renders progress from accepted receipts and task state.
-It does not infer acceptance from a model call completing.
-
-## Enforced code dependencies
-
-```mermaid
-flowchart TD
-    App[Application integration] --> Chat
-    App --> Analysis
-    Chat --> Reads[Typed read interfaces]
-    Analysis --> Reads
-    Chat --> Context
-    Analysis --> Context
-    Chat --> Execution[Shared Execution]
-    Analysis --> Execution
-    Chat --> Model[Model Access]
-    Context --> Model
-    Analysis --> Policy[Analysis schema policy]
-    Policy --> Model
-```
-
-These arrows show permitted dependencies, not control of scientific state.
-Integration binds the read interfaces to their owning components.
-Adapters use the caller's database session.
-They do not own another catalogue or a global session.
-
-| Importing area | Permitted dependencies | Boundary |
-| --- | --- | --- |
-| Chat | Context, read contracts, shared facilities | No Analysis or Integration import |
-| Analysis | Context, read contracts, shared facilities | No Chat or Integration import |
-| Execution | Shared configuration and storage | No Chat, Analysis, or Integration import |
-| Model Access | Provider library and shared configuration | No Context, Chat, Analysis, or Integration import |
-| Integration | Feature interfaces and entry points | No scientific policy or persisted state |
-| Frontend application page | Chat and Analysis views | Typed composition slot; backend authority remains unchanged |
-
-The Python check rejects foreign Chat/Analysis ORM imports and module imports that hide those records.
-Both dependency checks follow re-exports and imports inside functions.
-They reject prohibited literal dynamic imports.
-Nonliteral dynamic imports in feature code are rejected because their targets cannot be checked.
-
-Run [Python dependency checks](../scripts/check_dependencies.py) and [TypeScript dependency checks](../web/scripts/check-boundaries.mjs).
-The backend test command and frontend lint command include these checks.
-
-## Shared contracts and remaining reuse
-
-`backend/handoffs.py` defines internal read contracts and detached views.
-It creates no HTTP endpoint or persistent record.
-`backend/validation.py` owns common validation and numerical-reference fields.
-`backend/numerical.py` owns pure numerical checks.
-Chat retains its evidence collection and context proposal logic.
-
-`backend/responses.py` preserves the existing public reply shape.
-Analysis owns `AnalysisReport`; public result serialization retains the historical reply fields.
-The schema remains unchanged.
-
-Chat and Analysis still reuse Context presentation and services.
-Context owns the displayed concepts and saved revisions.
-The central ORM schema remains in `backend/models.py`.
-Import checks restrict each feature to its own records and shared records.
-
-## Extension rules
-
-Add a capability through its owning domain service.
-Keep routes limited to HTTP concerns and operation dispatch.
-Keep scientific acceptance in the backend.
-
-Use an existing contract when consumers require the same meaning.
-Do not make parallel copies of context or scientific state.
-Keep generated API types derived from Python contracts.
-
-Before changing a boundary, identify its callers, records, transactions, and recovery behavior.
-Update the [handoff contract](component-contracts.md) and its verification references together.
-
-Historical fixed-step execution is retired from the application. Saved records remain readable under their original contracts. Test-only fixtures in `tests/historical_analysis` preserve earlier scientific regression coverage; production imports of those fixtures are prohibited.
+Run [dependency checks](../scripts/check_dependencies.py) and [frontend checks](../web/scripts/check-boundaries.mjs) when changing ownership. Update the [API reference](api-reference.md) and generated types when changing public contracts.

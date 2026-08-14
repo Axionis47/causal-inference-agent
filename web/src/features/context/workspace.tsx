@@ -1,8 +1,14 @@
 import { useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, BookOpen, GitBranch } from "lucide-react";
-import { api, client, errorMessage, queryClient } from "@/lib/api/client";
+import {
+  api,
+  client,
+  datasetQuery,
+  errorMessage,
+  queryClient,
+} from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 import { ErrorMessage, Loading } from "@/components/feedback";
 import { Review } from "./review";
@@ -39,21 +45,8 @@ export function ContextWorkspace({
           : 15000,
     },
   );
-  const dataset = api.useQuery("get", "/api/datasets/{dataset_id}", {
-    params: { path: { dataset_id: datasetId } },
-  });
+  const dataset = useQuery(datasetQuery(datasetId));
   const currentId = workspace.data?.current_revision_id;
-  const manifest = api.useQuery(
-    "get",
-    "/api/versions/{version_id}/context/revisions/{revision_id}/read",
-    {
-      params: {
-        path: { version_id: versionId, revision_id: currentId ?? "" },
-        query: { key: ["sources"] },
-      },
-    },
-    { enabled: !!currentId },
-  );
   const [source, setSource] = useState<{
     id: string;
     citation?: Citation;
@@ -108,8 +101,9 @@ export function ContextWorkspace({
   if (workspace.error || !workspace.data)
     return <ErrorMessage error={workspace.error} />;
   const data = workspace.data;
-  const included = Object.keys(manifest.data?.sources ?? {});
-  const pendingSources = data.sources.filter((s) => !included.includes(s.id));
+  const pendingSources = data.sources.filter(
+    (source) => !data.current_source_ids.includes(source.id),
+  );
   const operation = data.preparations[0];
   const busy = data.preparations.some(
     (p) => p.status === "queued" || p.status === "running",
@@ -142,7 +136,7 @@ export function ContextWorkspace({
             <Link
               to="/datasets/$datasetId/chat/$versionId"
               params={{ datasetId, versionId }}
-              search={{ conversation: fromConversation, view: "chat" }}
+              search={{ conversation: fromConversation }}
             >
               Back to conversation
             </Link>
@@ -176,7 +170,6 @@ export function ContextWorkspace({
             <Sources
               versionId={versionId}
               workspace={data}
-              included={included}
               refresh={refresh}
               onInspect={(s) => setSource({ id: s.id })}
             />
@@ -197,11 +190,7 @@ export function ContextWorkspace({
                 {pendingSources.length ? (
                   <fieldset
                     className="source-selection"
-                    disabled={
-                      busy ||
-                      prepare.isPending ||
-                      (!!currentId && manifest.isPending)
-                    }
+                    disabled={busy || prepare.isPending}
                   >
                     <legend className="sr-only">Sources to prepare</legend>
                     {pendingSources.map((s) => (
@@ -265,8 +254,7 @@ export function ContextWorkspace({
                   </div>
                 )}
                 {prepare.error && <ErrorMessage error={prepare.error} />}{" "}
-                {retry.error && <ErrorMessage error={retry.error} />}{" "}
-                {manifest.error && <ErrorMessage error={manifest.error} />}
+                {retry.error && <ErrorMessage error={retry.error} />}
               </div>
             </section>
           </div>

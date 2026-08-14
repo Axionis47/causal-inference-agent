@@ -25,7 +25,7 @@ from backend.analysis_run.design_contracts import DesignDisposition, ScientificO
 from backend.analysis_run.design_ports import DesignConflict
 from backend.analysis_run.handoffs import decision_frontier
 from backend.config import settings
-from backend.context.contracts import BriefDraft
+from backend.context.contracts import QuestionSelection
 from backend.db import engine
 from backend.execution import runner
 from backend.integration import experiment_coding as coding
@@ -255,9 +255,10 @@ def test_generated_live_result_uses_exact_policy_projection_and_chat_binding(
     assert body["result"]["results"][0]["cells"] == [{"index": [], "metrics": {"estimate": 2.0}}]
     with Session(engine()) as db:
         cid = UUID(str(study.conversation))
-        material = experiment_discussion.views(db, cid, [run_id], experiment_discussion.capture(db, cid))
+        discussion = experiment_discussion.ConversationAnalysisDiscussion(db)
+        material = discussion.views(cid, [run_id], discussion.capture(cid))
         assert material[0].result["facts"]["primary.estimate"] == 2
-        assert experiment_discussion.views(db, uuid4(), [run_id], experiment_discussion.capture(db, cid)) == []
+        assert discussion.views(uuid4(), [run_id], discussion.capture(cid)) == []
 
 
 @pytest.mark.parametrize(("adverse", "valid_adverse"), [(False, False), (True, False), (True, True)])
@@ -485,7 +486,7 @@ def test_live_launch_links_only_the_exact_prior_admission(owner, monkeypatch):
 
     new_question = "What was the original assignment rate?"
     turn = uuid4()
-    reply = Reply(text="Use a different finalized question.", analysis_brief=BriefDraft(question=new_question))
+    reply = Reply(text="Use a different finalized question.", analysis_brief=QuestionSelection(question=new_question))
     with Session(engine()) as db:
         db.add(ChatTurn(
             id=turn, conversation_id=UUID(study.conversation), number=1, submission_id=uuid4(), request_hash="a" * 64,

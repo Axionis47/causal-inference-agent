@@ -1,61 +1,56 @@
 # Causal Workspace
 
-An application for exploring data, developing study context, and carrying out inspectable causal analyses.
+Causal Workspace is a local web application for exploring a CSV, documenting how the data was collected, and tracing a causal analysis back to its question, assumptions, and computation.
 
-## Why I am building this
+In the [eight-row example](examples/sample.csv), the treatment group averages **72.75** at follow-up and the control group averages **66**. Did treatment cause the 6.75-point difference? The file tells us who was in each group. It says nothing about how they got there.
 
-My background is in statistics, and it is the field I know best. That is why I chose to work on this problem.
+That gap is why I built this project. My background is in statistics, and I want to be able to challenge an answer by inspecting the study design and the calculation that produced it. In Causal Workspace, you can check a column definition against its source, revise the question, and reopen the exact inputs behind a saved result.
 
-When working with nondeterministic models, I think it is especially important to see what an answer depends on: the data, the supplied context, the assumptions, and the actual computation. A model's explanation can vary. The scientific question and the evidence behind a result should remain clear and inspectable.
+[![A saved conversation and a descriptive chart from a synthetic program-offer study](docs/images/04-chat-visualization.png)](docs/screenshots.md)
 
-For this problem, I think a useful balance of responsibility is to let the user guide and improve the study account, while the agent helps reason through the analysis. This application is my attempt to put that balance into practice.
+## Try it locally
 
-## Data needs context
+You need Docker with Compose. You can upload, inspect, download, and reopen data without model credentials. For a new installation, run these commands from the repository root.
 
-A causal analysis needs an account of what the data represents. Depending on the question, that includes variable meanings, how observations were collected, how treatment or exposure was assigned, the population, the comparison, and the timing.
+```sh
+cp -n .env.example .env
+mkdir -p .runtime/files .runtime/sandbox
+id -u
+id -g
+```
 
-The user can inspect that account, check its sources, and improve it through conversation. Relevant assumptions and unresolved information remain visible. Optional unknowns can stay unknown.
+In `.env`, set `DB_PASSWORD` to a private URL-safe password and use the same value in `DATABASE_URL`. Add `LOCAL_UID` and `LOCAL_GID` using the two numbers printed above, in order. For this walkthrough, set `EXPERIMENT_LIVE_ENABLED=false` and `LANGSMITH_TRACING=false`.
 
-The aim is to give the agent enough context to work with, and give the user a practical way to understand and question its work.
+```sh
+docker compose --profile app build api web
+docker compose up -d --wait db
+docker compose --profile app run --rm api .venv/bin/alembic upgrade head
+docker compose --profile app run --rm api .venv/bin/python -m backend.worker schema
+docker compose --profile app run --rm api .venv/bin/python -m backend.cli user --email you@example.com
+docker compose --profile app up -d api web
+```
 
-## How responsibility is shared
+Choose a password of at least 12 characters when prompted. Running the account command again for the same email resets its password and signs out existing sessions.
 
-**Chat** supports discussion, data exploration, and follow-up questions. **Update context** mode lets the agent propose improvements to the study account and analysis question. The user reviews those proposals and selects **Apply changes** to save them.
+Open [Causal Workspace](http://127.0.0.1:8088), log in, and choose **Upload CSV**. Give [sample.csv](examples/sample.csv) a title and select **Save dataset**. Check that the first ID is `001`. Return to **Dataset library**, reopen the dataset, and use **Download original** to compare the saved file with your upload.
 
-Once analysis starts, the applied context is the agreed, frozen input. Agents can retrieve existing details from it, but cannot add sources or send the user back through context preparation during that run.
+## From a CSV to an analysis
 
-**Analysis** starts a Run on the frozen question, dataset, and reviewed Context Pack. Design seals a reviewed scientific policy. Coding generates Python against that policy and the pinned libraries. Independent synthetic checks run in the enforcing sandbox before an authorized Run can use the verified code. [Design and Coding contracts](docs/experiment-design-handoff.md)
+For model-assisted work, [configure Vertex AI and start the worker and sandbox](docs/operations.md#start-the-container-application). Build and deploy the API, worker, and sandbox from the same revision. Older sandbox images can process requests before the current worker releases them. Review [what leaves the machine](docs/security.md) before using sensitive data.
 
-The application keeps the inputs, approvals, computed evidence, and saved results available for inspection and further discussion.
+1. In **Context**, attach study notes or a codebook, select the sources, and choose **Prepare selected sources**. Review proposed statements against their citations. Save a revision with any remaining uncertainties explicit.
+2. In **Chat**, open a conversation with that revision. Ask for a descriptive comparison or chart. Use **Update context** to propose a question or correction, then review it and select **Apply changes**.
+3. In **Analysis**, check the applied question and revision before selecting **Start Analysis**. The run pins the question, dataset version, and context. Later edits leave those inputs unchanged.
+4. In **Run Inspector**, inspect the policy, evidence, verification checks, and events. A run can stop with a documented limitation. When a verified result is published, open it in Chat to inspect the values and discuss the same saved version.
 
-## Inside the workspace
+### What Start Analysis authorizes
 
-### Discuss data and inspect charts
+The [Analysis Runs workflow](docs/experiment-live-results.md) can run verified code on the selected data without a second approval prompt when Design, Coding, and live execution are enabled. **The example environment enables live execution.** Keep `EXPERIMENT_LIVE_ENABLED=false` on the API and worker for design and synthetic verification only.
 
-[![Saved conversation with a chart of mean task scores for a synthetic program-offer study.](docs/images/04-chat-visualization.png)](docs/images/04-chat-visualization.png)
+## Inside the application
 
-Explore data in chat, inspect a computed chart, and use saved artifacts in follow-up questions. This chart is descriptive.
+React and TypeScript provide the workspace. FastAPI checks ownership and saves records in PostgreSQL. A separate worker processes durable jobs, so closing the browser leaves a submitted run intact. The sandbox runs computations. Local file storage preserves original uploads and artifacts. Cloud deployment is pending.
 
-### Review context and its sources
-
-[![Column context with reviewed meanings, measurement details, and related statements.](docs/images/02-context-workspace.png)](docs/images/02-context-workspace.png)
-
-Inspect the meaning of a column, its review status, and the source passages behind its statements.
-
-### Review a saved analysis
-
-[![Saved analysis report with its estimate, uncertainty, interpretation limits, and downloadable results.](docs/images/06-analysis-results.png)](docs/images/06-analysis-results.png)
-
-Open the report, code, numerical evidence, and assumptions behind a saved result.
-
-[See the six-image walkthrough](docs/screenshots.md). These captures use synthetic data in the running local application.
-
-## Setup and documentation
-
-The application runs locally with Docker Compose and a configured development account. It uses React, FastAPI, PostgreSQL, and LangGraph, with a separate worker and sandbox for computation.
-
-- [Local setup and operations](docs/operations.md)
-- [User guide](docs/user-guide.md)
-- [Architecture](docs/architecture.md)
-- [Testing and verification](docs/verification.md)
-- [Full documentation index](docs/README.md)
+- [Architecture and module ownership](docs/architecture.md) · [Data model](docs/data-model.md) · [API reference](docs/api-reference.md)
+- [Engineering decisions](docs/engineering-decisions.md) · [Design and verification](docs/experiment-design-handoff.md)
+- [Development setup](docs/operations.md#start-development-processes) · [Testing](docs/verification.md) · [All documentation](docs/README.md)

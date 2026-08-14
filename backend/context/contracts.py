@@ -151,7 +151,8 @@ class BriefTreatment(BriefVariable):
     change: BriefClaim = Field(default_factory=BriefClaim)
 
 
-class BriefDraft(Contract):
+class HistoricalBrief(Contract):
+    """Saved fixed-slot format. Current authoring uses QuestionSelection."""
     question: str = Field(default="", max_length=8000, description="The finalized user-request text used to launch the analysis. This is the only launch-question source.")
     target: BriefVariable | None = None
     treatments: list[BriefTreatment] = Field(default_factory=list, max_length=20)
@@ -163,17 +164,65 @@ class BriefDraft(Contract):
     optional_unknowns: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(default_factory=list, max_length=30, description="Focused unresolved optional questions, not asserted facts. Unknown optional scientific roles do not block preparation.")
 
 
-class AnalysisBrief(BriefDraft):
+class AnalysisBrief(HistoricalBrief):
     source: SourceReference
 
 
-def brief_source_keys(brief: BriefDraft) -> set[str]:
-    claims = [brief.comparison, brief.population, brief.unit, brief.timing, *brief.assumptions]
-    if brief.target:
-        claims.append(brief.target.meaning)
-    for treatment in brief.treatments:
-        claims.extend([treatment.meaning, treatment.change])
-    return {key for claim in claims for key in claim.source_keys}
+class QuestionExposure(Contract):
+    column_ids: list[str] = Field(default_factory=list, max_length=30)
+    event_key: str | None = Field(default=None, description="Exact cited context statement for an intervention recorded as an event instead of a column.")
+    source_keys: list[str] = Field(default_factory=list, max_length=30)
+
+
+class QuestionEvidence(Contract):
+    outcome: list[str] = Field(default_factory=list, max_length=30)
+    scope: list[str] = Field(default_factory=list, max_length=30)
+    timing: list[str] = Field(default_factory=list, max_length=30)
+
+
+class QuestionSelection(Contract):
+    question: str = Field(max_length=8000)
+    outcome_columns: list[str] = Field(default_factory=list, max_length=30)
+    exposures: list[QuestionExposure] = Field(default_factory=list, max_length=20)
+    evidence: QuestionEvidence = Field(
+        default_factory=QuestionEvidence, description="Exact statement keys for outcome meaning, population and observation or assignment levels, and timing. Use any reviewed field that supplies the fact."
+    )
+    optional_unknowns: list[str] = Field(default_factory=list, max_length=30)
+
+    def source_keys(self) -> set[str]:
+        return set(self.evidence.outcome + self.evidence.scope + self.evidence.timing) | {
+            key for exposure in self.exposures for key in exposure.source_keys
+        } | {exposure.event_key for exposure in self.exposures if exposure.event_key}
+
+
+class AppliedQuestion(QuestionSelection):
+    source: SourceReference
+
+
+def selected_question(value: HistoricalBrief | QuestionSelection) -> QuestionSelection:
+    """Read older records through the same applied-question contract."""
+    if isinstance(value, QuestionSelection):
+        return value
+    return QuestionSelection.model_validate({
+        "question": value.question,
+        "outcome_columns": value.target.column_ids if value.target else [],
+        "exposures": [{"column_ids": item.column_ids, "source_keys": list(dict.fromkeys(
+            item.meaning.source_keys + item.change.source_keys
+        ))} for item in value.treatments],
+        "evidence": {
+            "outcome": value.target.meaning.source_keys if value.target else [],
+            "scope": list(dict.fromkeys(value.population.source_keys + value.unit.source_keys)),
+            "timing": value.timing.source_keys,
+        },
+        "optional_unknowns": value.optional_unknowns,
+    })
+
+
+def brief_source_keys(brief: HistoricalBrief | QuestionSelection) -> set[str]:
+    keys = selected_question(brief).source_keys()
+    if isinstance(brief, HistoricalBrief):
+        keys.update(key for claim in (brief.comparison, *brief.assumptions) for key in claim.source_keys)
+    return keys
 
 
 class ContextContent(Contract):
@@ -181,7 +230,7 @@ class ContextContent(Contract):
     columns: dict[str, ColumnContext] = Field(default_factory=dict)
     concepts: dict[str, Concept] = Field(default_factory=dict)
     relationships: dict[str, Relationship] = Field(default_factory=dict)
-    analysis_brief: AnalysisBrief | None = Field(default=None, exclude_if=lambda value: value is None)
+    analysis_brief: AppliedQuestion | AnalysisBrief | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def references(self) -> "ContextContent":
@@ -301,6 +350,7 @@ class PreparationView(Contract):
 class WorkspaceView(Contract):
     version_id: UUID
     current_revision_id: UUID | None
+    current_source_ids: list[UUID]
     sources: list[SourceView]
     revisions: list[RevisionSummary]
     preparations: list[PreparationView]
@@ -350,7 +400,7 @@ class SaveInput(Contract):
     state: RevisionState = "draft"
     edits: list[ContextEdit] = Field(default_factory=list, max_length=2000)
     leave_remaining_unresolved: bool = False
-    analysis_brief: BriefDraft | None = Field(default=None, exclude_if=lambda value: value is None)
+    analysis_brief: QuestionSelection | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RetrievedContext(Contract):

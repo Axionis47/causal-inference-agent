@@ -72,5 +72,8 @@ if __name__ == "__main__":
             "MPLCONFIGDIR": str(work / "tmp"),
             "OPENBLAS_NUM_THREADS": "1",
             "OMP_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
+            "NUMBA_NUM_THREADS": "1",
+            "NUMEXPR_NUM_THREADS": "1",
         },
     )

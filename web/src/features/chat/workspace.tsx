@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -11,8 +11,10 @@ import { Input } from "@/components/ui/input";
 import { ErrorMessage, Loading } from "@/components/feedback";
 import { Composer } from "./composer";
 import { ArtifactCard } from "./artifact";
-import { VerifiedResults, type VerifiedResultLocator } from "./verified-results";
-export type { VerifiedResultLocator } from "./verified-results";
+import {
+  VerifiedResults,
+  type VerifiedResultLocator,
+} from "./verified-results";
 import { BriefDetails } from "@/features/context/analysis-brief";
 
 const route = "/datasets/$datasetId/chat/$versionId" as const;
@@ -20,24 +22,12 @@ const createSchema = z.object({
   title: z.string().trim().min(1, "Give this conversation a title.").max(200),
   context_revision_id: z.string(),
 });
-export type ConversationPanelState = {
-  conversationId: string;
-  contextRevisionId: string | null;
-  contextUpdating: boolean;
-  datasetId: string;
-  versionId: string;
-  selected?: string;
-};
-
 type Props = {
   datasetId: string;
   versionId: string;
   conversation?: string;
   revision?: string;
-  analysis?: string;
   result?: VerifiedResultLocator;
-  view: "chat" | "analysis";
-  renderSidePanel: (state: ConversationPanelState) => ReactNode;
 };
 
 export function ChatWorkspace({
@@ -45,10 +35,7 @@ export function ChatWorkspace({
   versionId,
   conversation,
   revision,
-  analysis,
   result,
-  view,
-  renderSidePanel,
 }: Props) {
   const navigate = useNavigate();
   const dataset = api.useQuery("get", "/api/datasets/{dataset_id}", {
@@ -98,7 +85,7 @@ export function ChatWorkspace({
       await navigate({
         to: route,
         params: { datasetId, versionId },
-        search: { conversation: data.id, view },
+        search: { conversation: data.id },
       });
     },
   });
@@ -115,18 +102,12 @@ export function ChatWorkspace({
       </Link>
       <div className="page-heading chat-page-heading">
         <div>
-          <div className="eyebrow mt-6">
-            {view === "analysis"
-              ? "ANALYSIS / QUESTION TO RESULTS"
-              : "CHAT / EXPLORE & DISCUSS"}
-          </div>
+          <div className="eyebrow mt-6">CHAT / EXPLORE & DISCUSS</div>
           <h1 className="mt-3">
             {dataset.data?.title ?? "Dataset conversation"}
           </h1>
           <p className="subtext">
-            {view === "analysis"
-              ? "Prepare, approve, and inspect results from your applied context."
-              : "Ask, visualize, and follow the evidence across turns."}
+            Ask, visualize, and follow the evidence across turns.
           </p>
         </div>
         <MessageSquare className="text-primary" aria-hidden="true" />
@@ -139,7 +120,7 @@ export function ChatWorkspace({
               <Link
                 to={route}
                 params={{ datasetId, versionId }}
-                search={{ revision, view }}
+                search={{ revision }}
                 aria-label="New conversation"
               >
                 <Plus size={15} />
@@ -158,7 +139,7 @@ export function ChatWorkspace({
                   key={item.id}
                   to={route}
                   params={{ datasetId, versionId }}
-                  search={{ conversation: item.id, view }}
+                  search={{ conversation: item.id }}
                   aria-current={item.id === conversation ? "page" : undefined}
                 >
                   {item.title}
@@ -181,22 +162,14 @@ export function ChatWorkspace({
             id={conversation}
             datasetId={datasetId}
             versionId={versionId}
-            analysis={analysis}
             result={result}
-            view={view}
-            renderSidePanel={renderSidePanel}
           />
         ) : (
           <section className="panel p-6">
-            <h2 className="text-lg">
-              {view === "analysis"
-                ? "Choose a conversation for analysis"
-                : "Start a conversation"}
-            </h2>
+            <h2 className="text-lg">Start a conversation</h2>
             <p className="subtext mt-2">
-              {view === "analysis"
-                ? "Open a saved conversation, or create one with your applied context to prepare an analysis."
-                : "Choose the saved context to carry into this chat. You can leave unknowns unresolved."}
+              Choose the saved context to carry into this chat. You can leave
+              unknowns unresolved.
             </p>
             <form
               className="mt-6 space-y-5"
@@ -250,8 +223,8 @@ export function ChatWorkspace({
             </form>
             <p className="subtext mt-6">
               The visualization agent can write Python for plots and descriptive
-              computations. The analysis panel prepares a frozen causal plan for
-              your approval.
+              computations. Start a causal analysis from the Analysis tab after
+              applying your question.
             </p>
           </section>
         )}
@@ -264,18 +237,12 @@ function Conversation({
   id,
   datasetId,
   versionId,
-  analysis,
   result,
-  view,
-  renderSidePanel,
 }: {
   id: string;
   datasetId: string;
   versionId: string;
-  analysis?: string;
   result?: VerifiedResultLocator;
-  view: "chat" | "analysis";
-  renderSidePanel: (state: ConversationPanelState) => ReactNode;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const transcript = useRef<HTMLDivElement>(null);
@@ -363,11 +330,7 @@ function Conversation({
   );
   return (
     <div className="conversation-workspace">
-      <section
-        className="panel chat-thread"
-        aria-label="Conversation"
-        hidden={view !== "chat"}
-      >
+      <section className="panel chat-thread" aria-label="Conversation">
         <div className="panel-heading flex-wrap gap-3">
           <h2 className="panel-title">{data.title}</h2>
           {data.context_revision_id ? (
@@ -393,14 +356,12 @@ function Conversation({
             revision. Start a new chat to use the newer context.
           </p>
         )}
-        {view === "chat" ? (
-          <VerifiedResults
-            datasetId={datasetId}
-            versionId={versionId}
-            conversation={id}
-            selected={result}
-          />
-        ) : null}
+        <VerifiedResults
+          datasetId={datasetId}
+          versionId={versionId}
+          conversation={id}
+          selected={result}
+        />
         <div
           className="chat-transcript"
           ref={transcript}
@@ -497,9 +458,9 @@ function Conversation({
                   <Link
                     key={analysisId}
                     className="context-link block mt-3"
-                    to="/datasets/$datasetId/chat/$versionId"
+                    to="/datasets/$datasetId/analysis-runs/$versionId"
                     params={{ datasetId, versionId }}
-                    search={{ conversation: id, analysis: analysisId }}
+                    search={{ conversation: id, run: analysisId }}
                   >
                     Inspect supporting analysis {analysisId?.slice(0, 8)}
                   </Link>
@@ -538,13 +499,13 @@ function Conversation({
                       <details open className="mt-3">
                         <summary>
                           {turn.applied_revision_id
-                            ? "Analysis brief applied with this revision"
-                            : "Proposed analysis brief"}
+                            ? "Question applied with this revision"
+                            : "Proposed analysis question"}
                         </summary>
                         <p className="subtext mt-2">
                           {turn.applied_revision_id
                             ? "This is the saved proposal. Open the applied revision for its exact resolved references."
-                            : "Apply changes saves this brief and its context changes together. This proposal does not authorize analysis."}
+                            : "Apply changes saves this question and its context changes together. This proposal does not authorize analysis."}
                         </p>
                         <BriefDetails
                           brief={turn.reply.analysis_brief}
@@ -650,16 +611,6 @@ function Conversation({
           }}
         />
       </section>
-      <div hidden={view !== "analysis"}>
-        {renderSidePanel({
-          conversationId: id,
-          contextRevisionId: data.context_revision_id,
-          contextUpdating: apply.isPending,
-          datasetId,
-          versionId,
-          selected: analysis,
-        })}
-      </div>
     </div>
   );
 }

@@ -2,26 +2,32 @@ import csv
 import io
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Literal
 
-from backend.config import settings
+from backend.datasets.ports import CsvRepresentation
+
+
+@dataclass(frozen=True)
+class CsvLimits:
+    max_upload_bytes: int
+    max_columns: int
+    max_rows: int
 
 
 @dataclass(frozen=True)
 class CsvInfo:
-    columns: list[str]
+    columns: tuple[str, ...]
     rows: int
 
 
-CsvRepresentation = Literal["numeric_compatible", "number_or_text", "text_required"]
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 def column_representations(content: bytes, columns: tuple[str, ...]) -> dict[str, CsvRepresentation]:
     """Return physical representations from frozen bytes without exposing cells or summaries."""
-    rows = csv.reader(io.StringIO(content.decode("utf-8-sig"), newline=""), strict=True)
+    rows = csv_rows(content)
     if tuple(next(rows, [])) != columns:
         raise OSError("The frozen CSV header differs from its column roster.")
     representations: dict[str, CsvRepresentation] = {}
@@ -42,16 +48,17 @@ def column_representations(content: bytes, columns: tuple[str, ...]) -> dict[str
     return representations
 
 
-def inspect_csv(content: bytes, filename: str) -> CsvInfo:
-    limits = settings()
-    if not filename.lower().endswith(".csv"):
-        raise ValueError("Choose a .csv file.")
-    if not content or len(content) > limits.max_upload_bytes:
-        raise ValueError("Choose a nonempty CSV of at most 10 MB.")
+def csv_rows(content: bytes) -> Iterator[list[str]]:
+    return csv.reader(io.StringIO(content.decode("utf-8-sig"), newline=""), strict=True)
+
+
+def inspect_csv(content: bytes, limits: CsvLimits) -> CsvInfo:
+    if not content:
+        raise ValueError("Choose a nonempty CSV file.")
     if b"\x00" in content:
         raise ValueError("The file must be a UTF-8 CSV without NUL bytes.")
     try:
-        reader = csv.reader(io.StringIO(content.decode("utf-8-sig"), newline=""), strict=True)
+        reader = csv_rows(content)
         header = next(reader, [])
         if not header or any(not name.strip() for name in header):
             raise ValueError("Every column needs a nonempty header.")
@@ -67,6 +74,6 @@ def inspect_csv(content: bytes, filename: str) -> CsvInfo:
                 raise ValueError(f"The CSV may contain at most {limits.max_rows:,} rows.")
         if not count:
             raise ValueError("The CSV needs at least one data row.")
-        return CsvInfo(header, count)
+        return CsvInfo(tuple(header), count)
     except (UnicodeError, csv.Error) as error:
         raise ValueError("Unable to read this file as a UTF-8 CSV.") from error

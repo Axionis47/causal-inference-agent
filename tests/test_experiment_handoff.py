@@ -1158,9 +1158,10 @@ def test_reviewed_compound_key_proves_complete_source_grain_without_changing_inf
     assert skeptic["reviewed_source_row_keys"][0]["column_ids"] == list(study.columns[:2])
 
 
-def test_existing_author_and_skeptic_calls_get_exact_prespecified_comparison_scope(owner, monkeypatch):
+@pytest.mark.parametrize("applied_question", [False, True], ids=["historical", "applied"])
+def test_existing_author_and_skeptic_calls_get_exact_prespecified_comparison_scope(owner, monkeypatch, applied_question):
     prespecified = "Use an intercept and HC2 with a two-sided 95% normal-reference interval."
-    study = make_study(owner, comparison_text=prespecified)
+    study = make_study(owner, comparison_text=prespecified, applied_question=applied_question)
     run, seen = begin(owner, study, draft(study), monkeypatch)
     assert get_design(owner, run)["state"] == "policy_accepted"
     calls = [(schema, payload) for schema, payload in seen if schema in {ScientificProposal, ScientificReview}]
