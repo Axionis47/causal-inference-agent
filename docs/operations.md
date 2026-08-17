@@ -298,6 +298,10 @@ Do not overwrite the live database to test a backup.
 
 ## Release and rollback
 
+**Upgrading through `ef0120261212` permanently deletes registered analyses.** Read the [migration ledger](data-model.md#migration-ledger) before upgrading. Drain outstanding jobs, then stop the old API, worker and sandbox. Keep each installation on its own database, storage, queues and Compose project.
+
+After the database upgrade succeeds, remove any remaining registered run files under `analyses/<run-id>/` in that installation's private storage. Alembic only changes PostgreSQL. Keep shared uploads, Context sources, Chat artifacts and the newer program store intact. Database downgrade cannot recover deleted records.
+
 1. Record the current application and schema versions.
 2. Complete the applicable [verification checks](verification.md).
 3. Back up the database and private files together.
@@ -307,15 +311,13 @@ Do not overwrite the live database to test a backup.
 7. Start the new application processes.
 8. Check health, login, saved records, and worker recovery.
 
-Expected result: Existing records remain readable under the declared compatibility rules.
+Check that retained records remain readable under the declared compatibility rules.
 Do not run schema creation implicitly on every API start.
 Library upgrades need their own compatible schema migration procedure.
 
 Prefer application rollback with an additive schema retained when compatibility permits.
 Some Alembic downgrades drop data or reject previously consumed budgets.
 Inspect the migration before a downgrade.
-Before upgrading to `defc20261212`, stop writers and drain outstanding jobs from the previous release. Back up PostgreSQL and the private file store together. The [migration ledger](data-model.md#migration-ledger) describes the archive. Restore the matching release and database together when switching back. Keep different release checkouts on independent Compose projects, ports, queues and databases.
-
 Rebuild the API, worker and sandbox together. A live request requires a sandbox that advertises gated execution. A changed runtime can invalidate earlier verification receipts.
 
 ## Troubleshooting

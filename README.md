@@ -10,6 +10,8 @@ That gap is why I built this project. My background is in statistics, and I want
 
 ## Try it locally
 
+For an existing installation, read the [upgrade instructions](docs/operations.md#release-and-rollback) first. The current migration permanently deletes historical registered analyses.
+
 You need Docker with Compose. You can upload, inspect, download, and reopen data without model credentials. For a new installation, run these commands from the repository root.
 
 ```sh

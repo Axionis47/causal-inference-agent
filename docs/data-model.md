@@ -115,7 +115,9 @@ They cannot become independent scientific records.
 
 ## Migration ledger
 
-The schema head is `defc20261212`. The four historical tables `analysis_runs`, `analysis_events`, `analysis_tasks` and `analysis_task_attempts` and their private trigger functions move to `registered_archive`. The migration preserves their rows, indexes, foreign keys and triggers. There is no active writer or API for these records. Downgrading one revision moves the same objects back to `public`. Rehearse on a backup before switching releases. No historical record becomes an Experiment Run. Older Chat citations remain in saved replies, but an archived analysis cannot be opened through this API. Use the matching historical installation and its backup for that record.
+The schema head is `ef0120261212`. Upgrading permanently deletes registered analysis runs, events, tasks, attempts and their private trigger functions. It removes their Procrastinate jobs and LangGraph threads with the `analysis:` prefix. The intermediate archive schema is dropped. Downgrade across this revision is unavailable.
+
+Dataset versions, context revisions, Chat selections, saved replies and newer Analysis Runs remain intact. Citations in older replies can refer to deleted analyses. See the [upgrade instructions](operations.md#release-and-rollback) for files stored outside PostgreSQL.
 
 | Revision | Added responsibility |
 | --- | --- |
@@ -133,6 +135,7 @@ The schema head is `defc20261212`. The four historical tables `analysis_runs`, `
 | `c4d2ae590400` | Private execution grants, Run revocations, trusted completions, and published result manifests |
 | `6bf5c4a36920` | Ordered immutable implementation attempts for each accepted policy. Existing candidates enter as attempt one |
 | `defc20261212` | Isolate historical analysis records and trigger functions in a separate schema |
+| `ef0120261212` | Permanently delete registered analyses, their worker state and the intermediate schema |
 
 The [Alembic revisions](../migrations/versions) define schema changes and their dependencies.
 Do not reinterpret a saved snapshot as a different contract.
