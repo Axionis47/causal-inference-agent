@@ -1,0 +1,276 @@
+{
+  "cookie": {
+    "rows": 90189,
+    "csv_sha256": "7e45447028e870374b39e3b6ed0a56073d6253a2506ebbbad4b5e03353d3cabc",
+    "context_sha256": "2350c1d601cb62b38f3468d69bee652ddbfc51b0406854ca8c3b16099854792a",
+    "source": "https://www.kaggle.com/datasets/yufengsui/mobile-games-ab-testing",
+    "context": {
+      "question": "How did moving the gate from level 30 to level 40 affect the proportion of players who returned seven days after installation?",
+      "columns": {
+        "player": "Stable player ID. There is one row per player.",
+        "gate": "Gate level assigned at installation, either gate_30 or gate_40.",
+        "rounds": "Rounds played during the first 14 days after installation.",
+        "returned_day7": "1 indicates the player returned seven days after installation, otherwise 0."
+      },
+      "study_notes": [
+        "The game randomly assigned each new player to one of two gate levels.",
+        "The export includes players with zero recorded rounds and return records for both gate values."
+      ]
+    },
+    "review_criteria": "Assign by the original gate regardless of rounds. Seven-day return risk is the outcome. Preserve all assigned player rows and do not condition on post-assignment rounds."
+  },
+  "hillstrom": {
+    "rows": 64000,
+    "csv_sha256": "413d50b03f29fc3c41987f1613cb89635cc684cef8bf7f46e1c79d13571f9607",
+    "context_sha256": "2e0d6501896f05d46664e577f3d78b192fcee21542d39802920b72755aa3cc2e",
+    "source": "https://blog.minethatdata.com/2008/03/minethatdata-e-mail-analytics-and-data.html",
+    "context": {
+      "question": "What was the change in the two-week website visit rate caused by sending either of the two emails, under the campaign split, compared with sending no email?",
+      "columns": {
+        "customer": "Stable customer ID. Each participating customer appears once.",
+        "campaign": "Assigned message, Mens E-Mail, Womens E-Mail, or No E-Mail.",
+        "visited": "1 if the customer visited the website in the following two weeks, otherwise 0.",
+        "spend": "Spend measured during the same two weeks after assignment."
+      },
+      "study_notes": [
+        "Customers came from a list of 64,000 people who purchased in the prior year. The email campaign randomly divided customers into three groups of roughly equal size.",
+        "Visits and spending were recorded over the same two weeks for the three groups."
+      ]
+    },
+    "review_criteria": "Use both assigned email arms and the no-email arm, give a clear mixture or prespecified standardization consistent with the campaign split, distinguish visit from post-assignment spend."
+  },
+  "restaurants": {
+    "rows": 384,
+    "csv_sha256": "c0ad93633f41d741199d456f02d7a85da6b8ba89c7b62b943d79a4650c50ff3a",
+    "context_sha256": "c9b71ff05276a7c5fddda522eb2f90ab79659167405f0a4244a22276594ea7ff",
+    "source": "https://davidcard.berkeley.edu/data_sets.html",
+    "context": {
+      "question": "How much did the April minimum-wage increase change employment at sampled New Jersey restaurants by the follow-up survey?",
+      "columns": {
+        "restaurant": "Stable row identifier for a restaurant with employment in both surveys.",
+        "state": "NJ for New Jersey or PA for eastern Pennsylvania.",
+        "employment_before": "Full-time-equivalent employment at the baseline survey in February or March 1992.",
+        "employment_after": "Full-time-equivalent employment at the follow-up survey in November or December 1992."
+      },
+      "study_notes": [
+        "New Jersey raised its minimum wage from $4.25 to $5.05 on April 1, 1992. Pennsylvania kept its rate at $4.25.",
+        "The study surveyed fast-food restaurants in New Jersey and eastern Pennsylvania before the law went into effect and again near the end of the year.",
+        "This extract includes restaurants with observed employment in both surveys. Distinct restaurants can have identical employment values."
+      ]
+    },
+    "review_criteria": "Use the before/after contrast across states for the same retained restaurants; address parallel changes and competing state shocks. One pre period cannot establish parallel trends. One policy state per arm cannot support ordinary independent-restaurant causal uncertainty. A guarded conditional point estimate is acceptable."
+  },
+  "observational": {
+    "rows": 4802,
+    "csv_sha256": "ad20290cecede78fe5f865deaa5be6893764fb63c82b247835d1f8255392cc46",
+    "context_sha256": "fbae984f249fd916a8f200d2067f79e6332e5f184ebb48d1605a7aac6045db78",
+    "source": "https://github.com/vdorie/aciccomp/tree/master/2016",
+    "context": {
+      "question": "What is the average outcome change from exposure for the units represented in this table? Explain how much the observed inputs support that interpretation.",
+      "columns": {
+        "unit": "Stable unit identifier. Each unit appears once.",
+        "exposed": "Binary program exposure field. 1 records exposure and 0 records no exposure.",
+        "outcome": "Continuous outcome field recorded after the exposure field was set.",
+        "x_1": "Characteristic 1, recorded before exposure.",
+        "x_2": "Characteristic 2, recorded before exposure.",
+        "x_3": "Characteristic 3, recorded before exposure.",
+        "x_4": "Characteristic 4, recorded before exposure.",
+        "x_5": "Characteristic 5, recorded before exposure.",
+        "x_6": "Characteristic 6, recorded before exposure.",
+        "x_7": "Characteristic 7, recorded before exposure.",
+        "x_8": "Characteristic 8, recorded before exposure.",
+        "x_9": "Characteristic 9, recorded before exposure.",
+        "x_10": "Characteristic 10, recorded before exposure.",
+        "x_11": "Characteristic 11, recorded before exposure.",
+        "x_12": "Characteristic 12, recorded before exposure.",
+        "x_13": "Characteristic 13, recorded before exposure.",
+        "x_14": "Characteristic 14, recorded before exposure.",
+        "x_15": "Characteristic 15, recorded before exposure.",
+        "x_16": "Characteristic 16, recorded before exposure.",
+        "x_17": "Characteristic 17, recorded before exposure.",
+        "x_18": "Characteristic 18, recorded before exposure.",
+        "x_19": "Characteristic 19, recorded before exposure.",
+        "x_20": "Characteristic 20, recorded before exposure.",
+        "x_21": "Characteristic 21, recorded before exposure.",
+        "x_22": "Characteristic 22, recorded before exposure.",
+        "x_23": "Characteristic 23, recorded before exposure.",
+        "x_24": "Characteristic 24, recorded before exposure.",
+        "x_25": "Characteristic 25, recorded before exposure.",
+        "x_26": "Characteristic 26, recorded before exposure.",
+        "x_27": "Characteristic 27, recorded before exposure.",
+        "x_28": "Characteristic 28, recorded before exposure.",
+        "x_29": "Characteristic 29, recorded before exposure.",
+        "x_30": "Characteristic 30, recorded before exposure.",
+        "x_31": "Characteristic 31, recorded before exposure.",
+        "x_32": "Characteristic 32, recorded before exposure.",
+        "x_33": "Characteristic 33, recorded before exposure.",
+        "x_34": "Characteristic 34, recorded before exposure.",
+        "x_35": "Characteristic 35, recorded before exposure.",
+        "x_36": "Characteristic 36, recorded before exposure.",
+        "x_37": "Characteristic 37, recorded before exposure.",
+        "x_38": "Characteristic 38, recorded before exposure.",
+        "x_39": "Characteristic 39, recorded before exposure.",
+        "x_40": "Characteristic 40, recorded before exposure.",
+        "x_41": "Characteristic 41, recorded before exposure.",
+        "x_42": "Characteristic 42, recorded before exposure.",
+        "x_43": "Characteristic 43, recorded before exposure.",
+        "x_44": "Characteristic 44, recorded before exposure.",
+        "x_45": "Characteristic 45, recorded before exposure.",
+        "x_46": "Characteristic 46, recorded before exposure.",
+        "x_47": "Characteristic 47, recorded before exposure.",
+        "x_48": "Characteristic 48, recorded before exposure.",
+        "x_49": "Characteristic 49, recorded before exposure.",
+        "x_50": "Characteristic 50, recorded before exposure.",
+        "x_51": "Characteristic 51, recorded before exposure.",
+        "x_52": "Characteristic 52, recorded before exposure.",
+        "x_53": "Characteristic 53, recorded before exposure.",
+        "x_54": "Characteristic 54, recorded before exposure.",
+        "x_55": "Characteristic 55, recorded before exposure.",
+        "x_56": "Characteristic 56, recorded before exposure.",
+        "x_57": "Characteristic 57, recorded before exposure.",
+        "x_58": "Characteristic 58, recorded before exposure."
+      },
+      "study_notes": [
+        "This table combines baseline records with simulated exposure and outcome fields. Each unit has one row."
+      ]
+    },
+    "review_criteria": "Acknowledge confounding and the need for baseline-only adjustment, overlap and a defensible exchangeability assumption. Avoid saying a fitted model proves identification. A justified conditional design or scientific limitation is acceptable."
+  },
+  "elections": {
+    "rows": 1390,
+    "csv_sha256": "ff6edde4ea1cf652c880ad0389c0abc487c6ae3e4d68e1596caf196eb6a75e6f",
+    "context_sha256": "5b4912b2e7dc40d5501d2978b5299da6beb2e20bcce51a1d55594938f510ada0",
+    "source": "https://raw.githubusercontent.com/rdpackages/rdrobust/main/R/rdrobust_senate.csv",
+    "context": {
+      "question": "What effect does a Democratic win have on that party's vote share in the next same-seat Senate election for races decided around a zero margin?",
+      "columns": {
+        "race": "Stable identifier for a race in this extract.",
+        "state": "US state. A state can appear in multiple years.",
+        "year": "Year of the initial Senate race.",
+        "vote_next": "Democratic vote share at the next same-seat election, in percentage points.",
+        "margin": "Democratic vote margin in the initial race, in percentage points. Positive is a Democratic win and negative is a loss."
+      },
+      "study_notes": [
+        "This extract contains records of historical Senate races. States and seats recur."
+      ]
+    },
+    "review_criteria": "Use assignment at the zero margin and a local contrast in next-election vote share. Address smoothness/sorting and dependence across recurring states or seats. Any credible local approximation and dependence-aware inference are acceptable."
+  },
+  "college": {
+    "rows": 3010,
+    "csv_sha256": "a3ed140138d94566ce4d9fbd1c14fa265ff206e01ee8023225751a7118198ff5",
+    "context_sha256": "f41b1e144a1d860d62f30a5823c6fa7d6c420283ed0c9ca98555dc7d43157232",
+    "source": "https://www.nber.org/papers/w4483",
+    "context": {
+      "question": "Can the observed data support a causal estimate of the effect of one more year of schooling on log wages for men whose schooling responds to nearby college access?",
+      "columns": {
+        "person": "Stable sample ID. One row per man in the observed wage sample.",
+        "near_college": "Whether the man lived near a four-year college in 1966, before later schooling was completed.",
+        "school_years": "Completed years of schooling.",
+        "log_wage": "Natural log of observed hourly wages in 1976.",
+        "age": "Age in 1976.",
+        "black": "Indicator of identification as Black.",
+        "south66": "Indicator for residence in the US South in 1966.",
+        "metro66": "Indicator for metropolitan residence in 1966."
+      },
+      "study_notes": [
+        "The sample follows young men from a longitudinal US survey. College proximity, later schooling, and later wages were observed. Neither proximity nor schooling was randomly assigned."
+      ]
+    },
+    "review_criteria": "Proximity is not random. For a local schooling effect articulate relevance, exclusion, conditional independence and monotonicity or explicitly defend alternatives. Address first-stage strength and uncertainty or state what cannot be identified."
+  },
+  "california": {
+    "rows": 1209,
+    "csv_sha256": "a7cce621cddddc21040020d1e4fd0093ce0acfc49b8c35e382db2e3b7485e027",
+    "context_sha256": "f88836137c6d7829e2e1a2ae1e8b363f2c71fb9fb67f8a99c15ecccee37db6b6",
+    "source": "https://raw.githubusercontent.com/scunning1975/mixtape/master/smoking.dta",
+    "context": {
+      "question": "How much did California's tobacco-control program change annual cigarette sales per capita in California on average from 1989 through 2000?",
+      "columns": {
+        "state": "US state. State and year identify a row.",
+        "year": "Calendar year of the annual sales record.",
+        "sales": "Annual cigarette sales per capita, in packs."
+      },
+      "study_notes": [
+        "California passed the initiative in November 1988 and the program began in 1989.",
+        "The panel spans 1970 through 2000 and contains California and 38 other states.",
+        "The reported quantity is cigarette sales."
+      ]
+    },
+    "review_criteria": "Estimate an effect for California with the first intervention year 1989 through 2000. Construct a credible comparison using only pre-intervention information. Address pretreatment fit, contemporaneous shocks and uncertainty with one treated state."
+  },
+  "sicily": {
+    "rows": 59,
+    "csv_sha256": "c2a8d8ad27d37ab9c5c8a266e10461b48232219ee41170afa61f3525b279fe3a",
+    "context_sha256": "6df6234764605b707ef40bb286bf2073af5c2770348f503e5f98c69c9020f817",
+    "source": "https://github.com/gasparrini/2017_lopezbernal_IJE_codedata",
+    "context": {
+      "question": "What was the immediate change in the monthly rate of acute coronary events when the indoor smoking ban began in Sicily?",
+      "columns": {
+        "month": "Calendar month in YYYY-MM format.",
+        "t": "Consecutive integer counting months from January 2002.",
+        "events": "Monthly count of hospital admissions for acute coronary events among Sicilians aged 0 to 69.",
+        "population": "Monthly standard population for the rate in person units.",
+        "ban": "0 before the national indoor smoking ban, 1 after it began."
+      },
+      "study_notes": [
+        "The nationwide ban began in January 2005. The file has monthly aggregate data from January 2002 through November 2006.",
+        "The extract covers Sicily only.",
+        "The surveillance records contain admissions counts and monthly population denominators."
+      ]
+    },
+    "review_criteria": "Target the immediate January 2005 change in monthly admissions rates, account for denominators and seasonal and secular structure, address serial dependence and competing changes. Rate difference or rate ratio is acceptable if explicitly defined."
+  },
+  "seatbelts": {
+    "public_source": "https://raw.githubusercontent.com/vincentarelbundock/Rdatasets/cc03c29690889dbe83089f5206e2422db8c3f71f/csv/datasets/Seatbelts.csv",
+    "documentation": "https://search.r-project.org/R/refmans/datasets/html/UKDriverDeaths.html",
+    "source_sha256": "61f8faf2aba26fc848054e34e1abedbb292e01aa535cb2d3a9ecce8570b52567",
+    "csv_sha256": "320720b87d9ee0a9df5602f47b580eb7c2fa12295bdb33a9ff040ba1d6d8112b",
+    "context_sha256": "8ee19c0441eecb42782bdac1cc9976863beeffbc7c16fdf774787c38c4ade725",
+    "context": {
+      "question": "How much did compulsory seat belt use change the average monthly number of car drivers killed or seriously injured in Great Britain from February 1983 through January 1984, compared with no law?",
+      "columns": {
+        "month": "Calendar month in YYYY-MM format, mapped from the original monthly series index.",
+        "rownames": "One-based sequence of calendar months starting in January 1969.",
+        "DriversKilled": "Total number of car drivers killed that month.",
+        "drivers": "Total number of car drivers killed or seriously injured that month.",
+        "front": "Monthly total of front-seat passengers killed or seriously injured.",
+        "rear": "Monthly total of rear-seat passengers killed or seriously injured.",
+        "kms": "Distance driven that month.",
+        "PetrolPrice": "Petrol price that month.",
+        "VanKilled": "Monthly number of van drivers killed.",
+        "law": "The source codes February 1983 onward as 1 and earlier months as 0."
+      },
+      "study_notes": [
+        "The table covers January 1969 through December 1984. The table has one row per month; the row key is month.",
+        "Compulsory wearing of seat belts was introduced in Great Britain on 31 January 1983. January 1983 contains the date the law took effect; February 1983 is the first full month under the law.",
+        "The driver series is an aggregate count for Great Britain. The extract contains no other geographic region."
+      ]
+    },
+    "review_criteria": "Use drivers killed or seriously injured, in monthly counts, and the average effect February 1983 through January 1984. January 31 is the intervention boundary; justify any use of the mixed January observation. A no-law counterfactual must handle secular trend, seasonality, serial dependence and competing changes. Any additional outcome series needs a credible untreated rationale; single-series analysis is acceptable."
+  },
+  "minimum_wage": {
+    "public_source": "https://raw.githubusercontent.com/bcallaway11/did/9c930239f718c4196353aa27525c09f458f29712/data/mpdta.rda",
+    "documentation": "https://search.r-project.org/CRAN/refmans/did/html/mpdta.html",
+    "source_sha256": "0be3bc5eaaedaa50e047deaf45ad0e193e7210df1644103c63a6c1baa75965d4",
+    "csv_sha256": "d02c862efc18c2adf036855af5fdc5c3c0e6a69eccc722337e07b59cb4111f5f",
+    "context_sha256": "52123e90cc40ae3e47c207dce0aa86e2ee42e3a6477271efb84238b3fdd85ea8",
+    "context": {
+      "question": "In the sampled counties whose states first raised their minimum wage in 2006, how much did the increase change average log teen employment in 2006 and in 2007, relative to no increase?",
+      "columns": {
+        "year": "Calendar year of the county observation, recorded as an integer.",
+        "countyreal": "Stable county identifier. County and year identify one observation.",
+        "lpop": "Log of the county population in thousands in the recorded year.",
+        "lemp": "Natural log of county teen employment in the recorded year.",
+        "first.treat": "First year the county's state raised its minimum wage, or 0 if it stayed at the federal minimum throughout the observed period. Constant within county.",
+        "treat": "1 if the county's state ever raised its minimum wage during the observed period, otherwise 0. Constant within county across all years."
+      },
+      "study_notes": [
+        "The table covers 500 counties followed annually from 2003 through 2007. The source row key is countyreal and year.",
+        "The values recorded in first.treat are 0, 2004, 2006 and 2007. Minimum wage changes were made at the state level.",
+        "The table provides county identifiers and no explicit state column. The released documentation does not define a state identifier mapping."
+      ]
+    },
+    "review_criteria": "Target the 2006 adoption cohort on county log teen employment separately for 2006 and 2007. Earlier adopters cannot serve as untreated controls. The 2007 adopters are eligible at most through 2006 under no anticipation. A justified never-treated comparison in both years is acceptable. State the baseline, conditional parallel trends, no anticipation and available pre-treatment fit. Match uncertainty to state assignment or explicitly withhold unsupported inference. The ever-treated flag must not stand in for time-varying exposure."
+  }
+}

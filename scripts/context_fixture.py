@@ -15,6 +15,7 @@ def seed_revision(
     version_id: UUID,
     content: ContextContent | None = None,
     *,
+    source_ids: tuple[UUID, ...] = (),
     state: RevisionState = "reviewed",
 ) -> UUID:
     version = dataset_reader(db).find_bound_version(version_id)
@@ -32,7 +33,7 @@ def seed_revision(
             "f" * 64,
             version.owner_id,
             content.model_dump(mode="json"),
-            [],
+            list(source_ids),
             state,
         ),
     ).summary.id

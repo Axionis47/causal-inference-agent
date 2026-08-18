@@ -30,6 +30,18 @@ It refuses a test database name other than `causal_test`.
 The fixtures reset test data.
 Do not point destructive tests at the preview or a user's database.
 
+## Replay the ten study inputs
+
+The [study fixtures](../tests/fixtures/causal-studies.json) include questions, column definitions, study notes, source links, input checksums and review criteria. Keep the prepared CSVs outside Git. Each filename must match its case key, such as `hillstrom.csv`. A raw download may differ from the frozen extract.
+
+Use a disposable test database with no worker connected. After installing the test schemas above, point `STUDY_TABLES` at the directory containing the ten CSVs. The [opt-in replay](../tests/study_replay.py) uses the same isolated database and resets its test data.
+
+```sh
+STUDY_TABLES=/path/to/tables uv run python -m pytest -q tests/study_replay.py
+```
+
+Each case checks the input hashes, uploads the table and notes, saves a reviewed context, starts an Analysis Run, reopens the saved binding and checks that the Design job is queued for that run. Review criteria stay outside the model inputs. This check makes no model calls and assigns no scientific score.
+
 ## Boundary coverage
 
 | Boundary | Check |
