@@ -16,6 +16,7 @@ def test_published_directory_can_disappear_after_enumeration(tmp_path, monkeypat
     published = tmp_path / "b"
     published.mkdir()
     (published / "ready").touch()
+    assert list(explore_worker.queued_jobs()) == [published]
     original = Path.stat
 
     def intercepted(path, *args, **kwargs):
@@ -70,3 +71,35 @@ def test_live_rows_are_never_staged_for_incompatible_sandbox(tmp_path, monkeypat
         runner.prepare(identity, "pass", b"example", {}, "previous", gated=True)
     assert not (tmp_path / str(identity)).exists()
     assert not (tmp_path / f"{identity}.preparing").exists()
+
+
+def test_runner_waits_only_for_fresh_verified_runtime_metadata(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    import pytest
+
+    from backend.config import settings
+    from backend.execution import runner
+
+    monkeypatch.setattr(settings(), "sandbox_queue", tmp_path)
+    path = tmp_path / "health.json"
+    health = {"runtime": {}, "runtime_hash": runner.digest(b"{}"), "enforced": True, "at": 90}
+    path.write_text(json.dumps(health))
+    ticks = iter([0, 1])
+
+    def heartbeat(delay):
+        assert delay == 0.25
+        path.write_text(json.dumps({**health, "at": 100}))
+
+    clock = SimpleNamespace(time=lambda: 100, monotonic=lambda: next(ticks), sleep=heartbeat)
+    monkeypatch.setattr(runner, "time", clock)
+    assert runner.ready()["at"] == 100
+    ticks = iter([0, 10])
+    path.write_text(json.dumps(health))
+    with pytest.raises(RuntimeError, match="unavailable"):
+        runner.ready()
+    ticks = iter([0])
+    path.write_text(json.dumps({**health, "runtime_hash": "changed"}))
+    with pytest.raises(RuntimeError, match="unavailable"):
+        runner.ready()

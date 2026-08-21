@@ -3,7 +3,9 @@
 from typing import Any
 
 from backend import numerical
+from backend.chat.persistence import Artifact
 from backend.context.contracts import ContextContent, statement_entries
+from backend.handoffs import AnalysisMaterial
 
 
 def numeric_options(sources: dict[str, Any]) -> tuple[dict[str, str], dict[str, Any]]:
@@ -20,7 +22,8 @@ def numeric_options(sources: dict[str, Any]) -> tuple[dict[str, str], dict[str, 
 
 def sources(
     context: dict[str, Any],
-    artifacts: list[dict[str, Any]],
+    artifacts: dict[str, Artifact],
+    analyses: dict[str, AnalysisMaterial],
     current: dict[str, Any] | None,
     history: list[dict[str, Any]],
     message: str,
@@ -40,9 +43,13 @@ def sources(
                     "status": statement.status,
                     "value": statement.value + " " + statement.qualifications,
                 }
-    for artifact in artifacts:
-        for name, value in artifact["facts"].items():
-            result[f"artifact.{artifact['id']}.{name}"] = {"basis": "computed", "value": value}
+    for alias, artifact in artifacts.items():
+        for name, value in artifact.record["facts"].items():
+            result[f"{alias}.{name}"] = {"basis": "computed", "value": value}
+    for alias, analysis in analyses.items():
+        result[f"{alias}.question"] = {"basis": "prespecified_user_request", "value": analysis.question}
+        for name, value in analysis.result["facts"].items():
+            result[f"{alias}.{name}"] = {"basis": "computed", "value": value}
     if current:
         for name, value in current["facts"].items():
             result[f"exploration.{name}"] = {"basis": "computed", "value": value}

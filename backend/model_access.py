@@ -14,13 +14,8 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from backend.config import settings
 
-_THINKING_MODELS = {"gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"}
 _THINKING_LEVEL_MODELS = {"gemini-3.8-flash"}
 type ThinkingLevel = Literal["MINIMAL", "LOW", "MEDIUM", "HIGH"]
-
-
-def supports_thinking(model: str) -> bool:
-    return model.rsplit("/", 1)[-1] in _THINKING_MODELS
 
 
 def supports_thinking_level(model: str) -> bool:
@@ -37,10 +32,8 @@ class PreparedModelRequest[T: BaseModel]:
     schema_json: str
     schema_format: str
     output_limit: int
-    thinking_budget: int | None
     images: tuple[bytes, ...]
     reference_decoder: Callable[[dict[str, Any]], dict[str, Any]] | None = None
-    preflight: Callable[[], None] | None = None
     thinking_level: ThinkingLevel | None = None
 
     @property
@@ -55,16 +48,16 @@ class PreparedModelRequest[T: BaseModel]:
 def prepare[T: BaseModel](
     schema: type[T], system: str, payload: dict[str, object], model: str, *,
     images: list[bytes] | None = None, max_output_tokens: int = 32768,
-    thinking_budget: int | None = None, encoded_schema: dict[str, Any] | None = None,
+    encoded_schema: dict[str, Any] | None = None,
     schema_format: str = "response_schema",
     reference_decoder: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
-    preflight: Callable[[], None] | None = None,
     thinking_level: ThinkingLevel | None = None,
 ) -> PreparedModelRequest[T]:
-    return PreparedModelRequest(schema, system, json.dumps(payload, ensure_ascii=False), model,
+    return PreparedModelRequest(
+        schema, system, json.dumps(payload, ensure_ascii=False), model,
         json.dumps(encoded_schema if encoded_schema is not None else provider_schema(schema)),
-        schema_format, max_output_tokens, thinking_budget, tuple(images or []), reference_decoder, preflight,
-        thinking_level)
+        schema_format, max_output_tokens, tuple(images or ()), reference_decoder, thinking_level,
+    )
 
 
 @dataclass(frozen=True)
@@ -88,26 +81,19 @@ class InvalidModelOutput(ValueError):
 
 
 def response_artifacts(value: object) -> tuple[str | None, dict[str, Any]]:
-    """Read private provider observations without changing typed model contracts.
-
-    Controlled callers may return ordinary models or legacy validation errors;
-    keep their existing serialization fallback and never invent provider usage.
-    """
+    """Only report raw text and usage actually observed at the provider boundary."""
     observation = getattr(value, "_provider_observation", None)
     if isinstance(observation, ProviderObservation):
         return observation.raw, deepcopy(observation.metrics)
-    if isinstance(value, InvalidModelOutput):
-        return value.raw, {}
-    return (value.model_dump_json(), {}) if isinstance(value, BaseModel) else (None, {})
+    return None, {}
 
 
 def _observe(
     response: types.GenerateContentResponse, model: str, limit: int,
     thinking_config: types.ThinkingConfig | None = None,
     schema_format: str = "response_schema",
-    raw_content: str | None = None,
 ) -> ProviderObservation:
-    raw = raw_content if raw_content is not None else response.text
+    raw = response.text
     usage = response.usage_metadata.model_dump(mode="json", exclude_none=True) if response.usage_metadata else None
     candidates = [
         candidate.model_dump(mode="json", include={"index", "finish_reason", "finish_message"})
@@ -121,10 +107,7 @@ def _observe(
         "output_limit": limit,
         "provider_schema_format": schema_format,
         "thinking_config": thinking_config.model_dump(mode="json", exclude_none=True) if thinking_config else None,
-        "thinking_limit_kind": (
-            "level" if thinking_config and thinking_config.thinking_level
-            else "soft" if thinking_config else "provider_default"
-        ),
+        "thinking_limit_kind": "level" if thinking_config else "provider_default",
         "finish_reason": first.get("finish_reason"),
         "finish_message": first.get("finish_message"),
         "candidate_finishes": candidates,
@@ -146,12 +129,25 @@ def provider_schema(schema: type[BaseModel]) -> dict[str, Any]:
 def encode_schema(
     native: dict[str, Any], *, choices: dict[str, list[str]] | None = None,
     schema_format: str = "response_schema",
-    definition_transform: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Encode provider-supported JSON constructs without domain policy."""
     definitions = native.get("$defs", {})
     shared_definitions = schema_format == "response_json_schema"
-    transform = definition_transform or (lambda name, value: value)
+
+    omitted = {
+        "title",
+        "additionalProperties",
+        "default",
+        "format",
+        "minLength",
+        "maxLength",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "maxItems",
+    }
+    if not shared_definitions:
+        omitted.add("$defs")
 
     def convert(value: Any) -> Any:
         if isinstance(value, list):
@@ -163,69 +159,40 @@ def encode_schema(
                 # The JSON Schema transport accepts standalone local references.
                 return {"$ref": value["$ref"]}
             name = value["$ref"].split("/")[-1]
-            return transform(name, convert(definitions[name]))
-        omitted = {
-            "title",
-            "additionalProperties",
-            "default",
-            "format",
-            "minLength",
-            "maxLength",
-            "minimum",
-            "maximum",
-            "exclusiveMinimum",
-            "maxItems",
-        }
-        if not shared_definitions:
-            omitted.add("$defs")
+            return convert(definitions[name])
         converted = {
             key: convert(item) for key, item in value.items() if key not in omitted and key != "const"
         }
         if "const" in value:
             converted["enum"] = [value["const"]]
-        if "$defs" in converted:
-            converted["$defs"] = {name: transform(name, item) for name, item in converted["$defs"].items()}
+        if choices:
+            for name, field in converted.get("properties", {}).items():
+                if name not in choices:
+                    continue
+                options = choices[name]
+                if field.get("type") == "array":
+                    if options:
+                        field["items"] = {"type": "string", "enum": options}
+                    else:
+                        field["maxItems"] = 0
+                elif field.get("type") == "string" and options:
+                    field["enum"] = options
         return converted
 
     result: dict[str, Any] = convert(native)
-    def constrain(value: Any) -> None:
-        if isinstance(value, dict):
-            for name, field in value.get("properties", {}).items():
-                if choices is not None and name in choices and not choices[name] and field.get("type") == "array":
-                    field["maxItems"] = 0
-                if choices and name in choices and choices[name]:
-                    selected = {"type": "string", "enum": choices[name]}
-                    if field.get("type") == "array":
-                        field["items"] = selected
-                    elif field.get("type") == "string":
-                        field.update(selected)
-            for item in value.values():
-                constrain(item)
-        elif isinstance(value, list):
-            for item in value:
-                constrain(item)
-    constrain(result)
     return result
 
 
 @traceable(name="structured-model", run_type="llm")
 def structured[T: BaseModel](request: PreparedModelRequest[T]) -> T:
     schema, system, model = request.response_model, request.system, request.model
-    max_output_tokens, thinking_budget = request.output_limit, request.thinking_budget
-    if request.preflight is not None:
-        request.preflight()
-    if thinking_budget is not None and (
-        model.rsplit("/", 1)[-1] not in _THINKING_MODELS or not 0 <= thinking_budget < max_output_tokens
-    ):
-        raise ValueError("Explicit thinking budgets require a supported Gemini 2.5 text model and room within the total output limit.")
+    max_output_tokens = request.output_limit
     level = request.thinking_level
-    if level is not None and (thinking_budget is not None or not supports_thinking_level(model)):
-        raise ValueError("Use a supported thinking level without a numeric thinking budget.")
     thinking = None
     if level is not None:
+        if not supports_thinking_level(model):
+            raise ValueError("The selected model does not support a thinking level.")
         thinking = types.ThinkingConfig(thinking_level=types.ThinkingLevel(level), include_thoughts=False)
-    elif thinking_budget is not None:
-        thinking = types.ThinkingConfig(thinking_budget=thinking_budget, include_thoughts=False)
     schema_format = request.schema_format
     encoded_schema = request.schema
     config = settings()

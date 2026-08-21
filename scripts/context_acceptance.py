@@ -1,6 +1,7 @@
 """Opt-in real model journey against a running API/worker. Creates review datasets."""
 
 import argparse
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -59,36 +60,24 @@ def main() -> None:
                 workspace = client.get(base)
                 workspace.raise_for_status()
                 assert workspace.json()["current_revision_id"] is None, "Reuse requires an unprepared pack."
-                response = client.post(
-                    base + "/preparations",
-                    json={
-                        "submission_id": str(uuid4()),
-                        "expected_revision_id": None,
-                        "source_ids": [source["id"]],
-                    },
+            else:
+                path = args.reference / csv
+                uploaded = client.post(
+                    "/api/datasets",
+                    data={"title": f"{args.label} / {title}", "submission_id": str(uuid4())},
+                    files={"file": (path.name, path.read_bytes(), "text/csv")},
                 )
-                response.raise_for_status()
-                records.append(
-                    {"title": title, "dataset": dataset, "source": source, "operation": response.json()}
+                uploaded.raise_for_status()
+                dataset = uploaded.json()
+                base = f"/api/versions/{dataset['version']['id']}/context"
+                path = args.reference / document
+                uploaded = client.post(
+                    base + "/sources",
+                    data={"title": title + " study account", "kind": "file", "submission_id": str(uuid4())},
+                    files={"file": (path.name, path.read_bytes(), "text/markdown")},
                 )
-                continue
-            path = args.reference / csv
-            uploaded = client.post(
-                "/api/datasets",
-                data={"title": f"{args.label} / {title}", "submission_id": str(uuid4())},
-                files={"file": (path.name, path.read_bytes(), "text/csv")},
-            )
-            uploaded.raise_for_status()
-            dataset = uploaded.json()
-            base = f"/api/versions/{dataset['version']['id']}/context"
-            path = args.reference / document
-            uploaded = client.post(
-                base + "/sources",
-                data={"title": title + " study account", "kind": "file", "submission_id": str(uuid4())},
-                files={"file": (path.name, path.read_bytes(), "text/markdown")},
-            )
-            uploaded.raise_for_status()
-            source = uploaded.json()
+                uploaded.raise_for_status()
+                source = uploaded.json()
             request = {
                 "submission_id": str(uuid4()),
                 "expected_revision_id": None,
@@ -117,7 +106,6 @@ def main() -> None:
                     record["revision"] = revision.json()
                     original = client.get(base + "/sources/" + record["source"]["id"] + "/file")
                     original.raise_for_status()
-                    import hashlib
 
                     assert hashlib.sha256(original.content).hexdigest() == record["source"]["sha256"]
                     print(

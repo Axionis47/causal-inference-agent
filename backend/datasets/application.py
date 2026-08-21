@@ -1,13 +1,14 @@
 """Dataset use cases and the persistence operations they require."""
 
 import hashlib
+from collections.abc import Hashable
 from dataclasses import dataclass
-from itertools import islice
+from functools import lru_cache
 from typing import NamedTuple, Protocol
 from uuid import UUID, uuid5
 
-from backend.contracts import DatasetList, DatasetView, Preview, VersionView
-from backend.datasets.csv_data import CsvInfo, CsvLimits, csv_rows, inspect_csv
+from backend.contracts import DatasetList, DatasetView, Preview
+from backend.datasets.csv_data import CsvInfo, CsvLimits, CsvPreview, inspect_csv
 from backend.datasets.ports import DatasetVersionRef
 
 
@@ -41,9 +42,16 @@ class DatasetRepository(Protocol):
     def source_key(self, version_id: UUID, expected_sha256: str) -> str | None: ...
 
 
-class SourceStore(Protocol):
+class SourceStore(Hashable, Protocol):
     def put(self, key: str, content: bytes) -> None: ...
     def read(self, key: str, checksum: str) -> bytes: ...
+    def revision(self, key: str) -> tuple[int, ...]: ...
+
+
+@lru_cache(maxsize=4)
+def _preview_index(store: SourceStore, key: str, checksum: str, revision: tuple[int, ...]) -> CsvPreview:
+    """Only reuse verified bytes while the source and its storage revision are unchanged."""
+    return CsvPreview(store.read(key, checksum))
 
 
 class DatasetNotFound(LookupError):
@@ -74,11 +82,8 @@ class DatasetLibrary:
         existing = self.repository.find_initial(owner_id, dataset_id)
         if existing is not None:
             dataset = existing.view
-            if (dataset.title, dataset.version.filename, dataset.version.sha256) != (
-                title,
-                filename,
-                checksum,
-            ):
+            version = dataset.version
+            if (dataset.title, version.filename, version.sha256) != (title, filename, checksum):
                 raise SubmissionConflict(
                     "This submission was already saved with different content. Start a new upload."
                 )
@@ -110,11 +115,6 @@ class DatasetLibrary:
             raise DatasetNotFound("Dataset not found.")
         return dataset
 
-    def _owned_csv(self, owner_id: UUID, dataset_id: UUID) -> tuple[VersionView, bytes]:
-        dataset = self._owned(owner_id, dataset_id)
-        version = dataset.view.version
-        return version, self.sources.read(dataset.storage_key, version.sha256)
-
     def get(self, owner_id: UUID, dataset_id: UUID) -> DatasetView:
         return self._owned(owner_id, dataset_id).view
 
@@ -122,22 +122,21 @@ class DatasetLibrary:
         return self.repository.list_owned(owner_id, page, page_size, search)
 
     def preview(self, owner_id: UUID, dataset_id: UUID, page: int, page_size: int) -> Preview:
-        version, source = self._owned_csv(owner_id, dataset_id)
-        reader = csv_rows(source)
-        next(reader)
-        start = (page - 1) * page_size
+        dataset, key = self._owned(owner_id, dataset_id)
+        version = dataset.version
+        index = _preview_index(self.sources, key, version.sha256, self.sources.revision(key))
         return Preview(
             version_id=version.id,
             columns=version.columns,
-            rows=list(islice(reader, start, start + page_size)),
+            rows=index.rows((page - 1) * page_size, page_size),
             total_rows=version.row_count,
             page=page,
             page_size=page_size,
         )
 
     def download(self, owner_id: UUID, dataset_id: UUID) -> tuple[str, bytes]:
-        version, source = self._owned_csv(owner_id, dataset_id)
-        return version.filename, source
+        dataset, key = self._owned(owner_id, dataset_id)
+        return dataset.version.filename, self.sources.read(key, dataset.version.sha256)
 
     def find_owned_version(
         self, owner_id: UUID, version_id: UUID, *, lock: bool = False

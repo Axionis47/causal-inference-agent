@@ -26,10 +26,9 @@ def digest(token: str) -> str:
 
 def current_user(request: Request, db: Db) -> User:
     token = request.cookies.get(COOKIE, "")
-    record = db.get(AuthSession, digest(token)) if token else None
-    if record is None or record.expires_at <= now():
-        raise HTTPException(401, "Please log in to continue.")
-    user = db.get(User, record.user_id)
+    user = db.scalar(
+        select(User).join(AuthSession).where(AuthSession.token_hash == digest(token), AuthSession.expires_at > now())
+    ) if token else None
     if user is None:
         raise HTTPException(401, "Please log in to continue.")
     return user

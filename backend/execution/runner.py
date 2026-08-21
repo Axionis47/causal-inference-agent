@@ -23,18 +23,23 @@ def digest(raw: bytes) -> str:
 
 def ready() -> dict[str, Any]:
     try:
-        health: dict[str, Any] = json.loads((settings().sandbox_queue / "health.json").read_text())
-        checksum = digest(json.dumps(health["runtime"], sort_keys=True, separators=(",", ":")).encode())
-        if (
-            health["enforced"] is not True
-            or time.time() - health["at"] > 5
-            or checksum != health["runtime_hash"]
-        ):
-            raise ValueError("Stale or mismatched runtime")
-        return health
-    except (OSError, ValueError, KeyError) as error:
+        # A busy host can briefly delay the heartbeat. Never admit work on
+        # stale evidence, and never retry an invalid runtime identity here.
+        deadline = time.monotonic() + 10
+        while True:
+            health: dict[str, Any] = json.loads((settings().sandbox_queue / "health.json").read_text())
+            checksum = digest(json.dumps(health["runtime"], sort_keys=True, separators=(",", ":")).encode())
+            if health["enforced"] is not True or checksum != health["runtime_hash"]:
+                raise ValueError("Mismatched runtime")
+            age = time.time() - health["at"]
+            if -5 <= age <= 5:
+                return health
+            if time.monotonic() >= deadline or not math.isfinite(age):
+                raise ValueError("Stale runtime")
+            time.sleep(0.25)
+    except (OSError, TypeError, ValueError, KeyError) as error:
         raise RuntimeError(
-            "The isolated visualization runner is unavailable. Check the sandbox service and retry."
+            "The isolated runner is unavailable. Check the sandbox service and retry."
         ) from error
 
 
@@ -113,9 +118,7 @@ def prepare(
             )
         )
         os.rename(temporary, job)
-        (job / "ready").touch()
-    else:
-        (job / "ready").touch(exist_ok=True)
+    (job / "ready").touch()
     return prepared
 
 

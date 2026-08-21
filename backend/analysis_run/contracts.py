@@ -13,8 +13,8 @@ from backend.context.contracts import Participant, SourceReference, Status
 MAX_KEYS = 32
 MAX_BYTES = 8192
 MAX_CURSOR_BYTES = 1024
-SELECTION_CONTRACT = "selection-1"
-POLICY_CONTRACT = "experiment-policy-1"
+SELECTION_CONTRACT = "selection-2"
+POLICY_CONTRACT = "experiment-policy-2"
 CAPABILITY_SCOPE = "frozen-evidence"
 DESIGN_SCOPE = "design-handoff-1"
 LIVE_SCOPE = "live-experiment-1"
@@ -47,15 +47,20 @@ class StartInput(Contract):
 
 
 class SelectionPreview(Contract):
+    question_id: UUID | None = None
+    question_revision: int | None = None
     question: str
     dataset_id: UUID
     version_id: UUID
     dataset_version_number: int
+    context_revision_id: UUID
     context_revision_number: int
+    live_execution: bool
     fingerprint: Fingerprint
 
 
 class RunSummary(Contract):
+    question_id: UUID | None = None
     model_config = ConfigDict(from_attributes=True, extra="forbid")
     id: UUID
     context_revision_id: UUID
@@ -70,6 +75,7 @@ class RunList(Contract):
 
 
 class RunBinding(RunSummary):
+    question_revision: int | None = None
     owner_id: UUID
     conversation_id: UUID
     version_id: UUID

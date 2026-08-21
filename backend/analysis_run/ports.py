@@ -14,7 +14,8 @@ from backend.analysis_run.contracts import (
     RunSummary,
     fingerprint,
 )
-from backend.context.contracts import ColumnIdentity, ContextContent
+from backend.context.contracts import ColumnIdentity, ContextContent, HistoricalBrief, QuestionSelection
+from backend.handoffs import ConversationScope, QuestionRevision
 
 
 class RunNotFound(Exception):
@@ -27,12 +28,6 @@ class LaunchConflict(Exception):
 
 class EvidenceInvalid(Exception):
     pass
-
-
-@dataclass(frozen=True)
-class ConversationRef:
-    id: UUID
-    version_id: UUID
 
 
 @dataclass(frozen=True)
@@ -66,9 +61,15 @@ class FrozenInputs:
     content: ContextContent
     sources: dict[UUID, SourceRef]
 
+    task: QuestionRevision | None = None
+
+    @property
+    def brief(self) -> HistoricalBrief | QuestionSelection | None:
+        return self.task.selection if self.task else self.content.analysis_brief
+
     @property
     def question(self) -> str:
-        brief = self.content.analysis_brief
+        brief = self.brief
         return brief.question if brief else ""
 
     @cached_property
@@ -103,6 +104,8 @@ class FrozenInputs:
             "revision": str(self.revision.id),
             "context_sha256": self.context_sha256,
             "question_sha256": self.question_sha256,
+            "question_id": str(self.task.id) if self.task else None,
+            "question_selection": self.task.selection.model_dump(mode="json") if self.task else None,
             "column_roster_sha256": self.column_roster_sha256,
             "selection_contract": SELECTION_CONTRACT,
             "policy_contract": POLICY_CONTRACT,
@@ -129,13 +132,14 @@ class RunRecord:
     capability_scope: str
     cursor_key: str
     created_at: datetime
+    question_id: UUID | None = None
 
 
 class RunTransaction(Protocol):
-    def conversation(self, owner: UUID, identity: UUID, *, lock: bool = False) -> ConversationRef: ...
-    def applied(self, owner: UUID, conversation: ConversationRef) -> FrozenInputs | None: ...
+    def conversation(self, owner: UUID, identity: UUID, *, lock: bool = False) -> ConversationScope: ...
     def frozen(self, owner: UUID, version_id: UUID, revision_id: UUID) -> FrozenInputs: ...
-    def source_text(self, version_id: UUID, revision_id: UUID, source_id: UUID) -> str: ...
+    def question(self, conversation: UUID, identity: UUID) -> QuestionRevision | None: ...
+    def source_text(self, inputs: FrozenInputs, source_id: UUID) -> str: ...
     def submission(self, owner: UUID, conversation_id: UUID, submission_id: UUID) -> RunRecord | None: ...
     def owned_run(self, owner: UUID, identity: UUID) -> RunRecord | None: ...
     def recent(self, owner: UUID, conversation_id: UUID, offset: int, limit: int) -> list[RunSummary]: ...

@@ -62,14 +62,13 @@ class Study:
 
 
 @pytest.fixture(autouse=True)
-def storage_path(tmp_path, monkeypatch):
-    monkeypatch.setattr(settings(), "storage_dir", tmp_path)
+def evidence_only(monkeypatch):
     monkeypatch.setattr(settings(), "experiment_design_enabled", False)
 
 
 def make_study(
-    owner, width=20, *, oversized=False, identity_position=None, compound_key_positions=None, comparison_text=None,
-    rows=None, roster_manifest=None, assignment_text=None, identity_definition="Stable participant identity, unique in the input.",
+    owner, width=20, *, oversized=False, comparison_text=None,
+    rows=None, assignment_text=None,
     column_definitions=None, applied_question=False,
 ) -> Study:
     names = ["assignment", "eligible", "audit_clock", *[f"extra_{index}" for index in range(width - 3)]]
@@ -91,16 +90,6 @@ def make_study(
     )
     assert upload.status_code == 201, upload.text
     source_id = UUID(upload.json()["id"])
-    source_texts = {str(source_id): source_body}
-    if roster_manifest is not None:
-        upload = owner.post(
-            f"/api/versions/{version_id}/context/sources",
-            data={"title": "Pinned eligible roster manifest", "kind": "file", "submission_id": str(uuid4())},
-            files={"file": ("roster.txt", roster_manifest.encode(), "text/plain")},
-        )
-        assert upload.status_code == 201, upload.text
-        roster_id = UUID(upload.json()["id"])
-        source_texts[str(roster_id)] = roster_manifest
     revision_id = uuid4()
     with Session(engine()) as db:
         version = db.get(DatasetVersion, version_id)
@@ -115,14 +104,6 @@ def make_study(
                             exposures=[{"column_ids": [columns[0]]}])
             if applied_question else AnalysisBrief(question=QUESTION, source=provenance)
         )
-        if roster_manifest is not None:
-            scientific.dataset.population["roster-manifest"] = DatasetStatement(
-                value="The attached manifest commits to the reviewed eligible roster.",
-                status="reviewed", source=provenance,
-                citations=[Citation(
-                    source_id=roster_id, source_line=1, start=0, end=len(roster_manifest), quote=roster_manifest,
-                )],
-            )
         if assignment_text:
             scientific.dataset.study_process["assignment-law"] = DatasetStatement(
                 value=assignment_text, status="reviewed", source=provenance,
@@ -154,20 +135,10 @@ def make_study(
             scientific.columns[columns[position]].definition[f"study-field-{position}"] = Statement(
                 value=definition, status="reviewed", source=provenance,
             )
-        if identity_position is not None:
-            scientific.columns[columns[identity_position]].definition["stable-unit"] = Statement(
-                value=identity_definition, status="reviewed", source=provenance,
-            )
-        if compound_key_positions is not None:
-            first, second = compound_key_positions
-            scientific.columns[columns[first]].definition["observation-key"] = Statement(
-                value=f"The input key is {names[first]} together with {names[second]}.",
-                status="reviewed", source=provenance,
-            )
-        validate_evidence(scientific, source_texts)
+        validate_evidence(scientific, {str(source_id): source_body})
         repository.append_revision(
             pack, None, NewRevision(revision_id, uuid4(), "a" * 64, account,
-                                    scientific.model_dump(mode="json"), [UUID(key) for key in source_texts], "reviewed"),
+                                    scientific.model_dump(mode="json"), [source_id], "reviewed"),
         )
         db.commit()
 
@@ -294,44 +265,28 @@ def test_apply_and_first_start_serialize(owner, monkeypatch, first):
     study = make_study(owner)
     body = start_body(owner, study)
     turn = proposal(study)
-    entered, release, attempted = Event(), Event(), Event()
-    if first == "apply":
-        real_apply = ContextLibrary.stage_chat_application
+    entered, release = Event(), Event()
+    target, method = (ContextLibrary, "stage_chat_application") if first == "apply" else (ExperimentTransaction, "append_launch")
+    original = getattr(target, method)
 
-        def held_apply(*args, **kwargs):
-            entered.set()
-            assert release.wait(10)
-            return real_apply(*args, **kwargs)
+    def held(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return original(*args, **kwargs)
 
-        monkeypatch.setattr(ContextLibrary, "stage_chat_application", held_apply)
-    else:
-        real_append = ExperimentTransaction.append_launch
+    monkeypatch.setattr(target, method, held)
 
-        def held_append(*args, **kwargs):
-            entered.set()
-            assert release.wait(10)
-            return real_append(*args, **kwargs)
-
-        monkeypatch.setattr(ExperimentTransaction, "append_launch", held_append)
-
-    def do_start():
+    def submit(action):
         with independent(owner) as client:
+            if action == "apply":
+                return client.post(f"/api/conversations/{study.conversation}/turns/{turn}/apply-context")
             return client.post(ROOT, json=body)
 
-    def do_apply():
-        with independent(owner) as client:
-            return client.post(f"/api/conversations/{study.conversation}/turns/{turn}/apply-context")
-
-    def competing():
-        attempted.set()
-        return (do_start if first == "apply" else do_apply)()
-
     with ThreadPoolExecutor(max_workers=2) as workers:
-        first_result = workers.submit(do_apply if first == "apply" else do_start)
+        first_result = workers.submit(submit, first)
         try:
             assert entered.wait(10)
-            second_result = workers.submit(competing)
-            assert attempted.wait(10)
+            second_result = workers.submit(submit, "start" if first == "apply" else "apply")
             deadline = monotonic() + 5
             with engine().connect().execution_options(isolation_level="AUTOCOMMIT") as observer:
                 statement = text("""
@@ -384,29 +339,33 @@ def test_launch_event_failure_rolls_back_run(owner, monkeypatch):
     assert_counts(0)
 
 
+def pages(owner, run, **query):
+    while True:
+        response = read(owner, run, **query)
+        assert response.status_code == 200, response.text
+        assert len(response.content) <= MAX_BYTES
+        assert b"never-expose-rows" not in response.content
+        page = response.json()
+        yield page
+        cursor = page["next_cursor"]
+        if not cursor:
+            assert page["scope_exhausted"] and page["delivery_complete"]
+            return
+        assert len(cursor.encode()) <= MAX_CURSOR_BYTES
+        assert not page["delivery_complete"]
+        query["cursor"] = cursor
+
+
 @pytest.mark.parametrize("width", [20, 200, 2000])
 def test_inventory_is_bounded_complete_and_has_unlinked_exact_pointers(owner, monkeypatch, width):
     monkeypatch.setattr(settings(), "max_columns", 2000)
     study = make_study(owner, width)
     run = start(owner, study)
     assert run["column_count"] == width
-    cursor = None
     delivered = []
-    while True:
-        query = {"mode": "inventory", **({"cursor": cursor} if cursor else {})}
-        response = read(owner, run, **query)
-        assert response.status_code == 200, response.text
-        assert len(response.content) <= MAX_BYTES
-        assert b"never-expose-rows" not in response.content
-        page = response.json()
+    for page in pages(owner, run, mode="inventory"):
         assert len(page["inventory"]) <= MAX_KEYS
         delivered.extend(entry["id"] for entry in page["inventory"])
-        cursor = page["next_cursor"]
-        if not cursor:
-            assert page["scope_exhausted"] and page["delivery_complete"]
-            break
-        assert len(cursor.encode()) <= MAX_CURSOR_BYTES
-        assert not page["delivery_complete"]
     assert tuple(delivered) == study.columns
     links = read(owner, run, mode="links", anchor_kind="column", anchor_id=study.columns[2]).json()
     assert links["links"] == [{
@@ -426,10 +385,8 @@ def test_owner_cursor_and_reader_scope(owner, tmp_path):
     assert cursor is not None
     assert read(owner, other_run, mode="inventory", cursor=cursor).status_code == 422
     assert read(owner, run, mode="inventory", anchor_kind="event", cursor=cursor).status_code == 422
-    assert read(owner, run, mode="exact", keys=[]).status_code == 422
-    assert read(owner, run, mode="exact", keys="relationships.*").status_code == 422
-    assert read(owner, run, mode="exact", keys=["雪" * 100 + str(i) for i in range(32)]).status_code == 422
-    assert read(owner, run, mode="exact", keys=[f"unknown{i}" for i in range(MAX_KEYS + 1)]).status_code == 422
+    for keys in ([], "relationships.*", ["雪" * 100 + str(i) for i in range(32)], [f"unknown{i}" for i in range(MAX_KEYS + 1)]):
+        assert read(owner, run, mode="exact", keys=keys).status_code == 422
     with Session(engine()) as db:
         with pytest.raises(EvidenceInvalid):
             AnalysisRuns().evidence(
@@ -439,23 +396,17 @@ def test_owner_cursor_and_reader_scope(owner, tmp_path):
     with TestClient(app, headers={"X-Causal-Client": "web"}) as stranger:
         assert stranger.post("/api/auth/login", json={"email": "other@example.com", "password": PASSWORD}).status_code == 200
         assert stranger.get(ROOT, params={"conversation_id": study.conversation}).status_code == 404
-        assert stranger.get(f"{ROOT}/{run['id']}").status_code == 404
-        assert stranger.get(f"{ROOT}/{run['id']}/events").status_code == 404
+        for path in ("", "/progress", "/events"):
+            assert stranger.get(f"{ROOT}/{run['id']}{path}").status_code == 404
         assert read(stranger, run, mode="inventory", cursor=cursor).status_code == 404
 
 
 def test_oversized_unicode_evidence_has_exact_reopenable_spans(owner):
     study = make_study(owner, oversized=True)
     run = start(owner, study)
-    cursor = None
     fragments = bytearray()
     digest = ""
-    while True:
-        query = {"mode": "exact", "keys": RELATION, **({"cursor": cursor} if cursor else {})}
-        response = read(owner, run, **query)
-        assert response.status_code == 200, response.text
-        assert len(response.content) <= MAX_BYTES
-        page = response.json()
+    for page in pages(owner, run, mode="exact", keys=RELATION):
         hits = [hit for hit in page["evidence"] if hit["role"] == "requested"]
         if hits:
             [hit] = hits
@@ -464,10 +415,91 @@ def test_oversized_unicode_evidence_has_exact_reopenable_spans(owner):
             fragments.extend(part["text"].encode())
             assert part["end_byte"] == len(fragments)
             digest = hit["sha256"]
-        cursor = page["next_cursor"]
-        if cursor is None:
-            assert page["delivery_complete"]
-            break
-        assert not page["delivery_complete"]
     assert sha256(fragments).hexdigest() == digest
     assert json.loads(fragments)["spans"][0]["quote"] == study.source_body.removesuffix(CHANGED_LINE)
+
+
+def test_question_edits_bind_distinct_launches_without_copying_context(owner):
+    study = make_study(owner)
+    url = "/api/conversations/" + study.conversation
+    proposal_id = proposal(study)
+    original = start(owner, study)
+    with Session(engine()) as db:
+        count = db.scalar(select(func.count()).select_from(ContextRevision))
+    body = {
+        "expected_context_revision_id": str(study.revision), "expected_question_id": None,
+        "submission_id": str(uuid4()), "question": "What is the effect on weekly hours?",
+    }
+    first = owner.post(url + "/questions", json=body).raise_for_status().json()
+    assert first["question_id"] and first["context_revision_id"] == str(study.revision)
+    assert owner.post(url + "/questions", json=body).json() == first
+    assert owner.post(url + "/questions", json={**body, "question": "Changed?"}).status_code == 409
+    assert owner.post(url + f"/turns/{proposal_id}/apply-context").status_code == 409
+    request = start_body(owner, study)
+    run = start(owner, study, request)
+    assert run["question"] == body["question"] and run["question_revision"] == 1
+    assert run["question_id"] == first["question_id"]
+    next_body = {**body, "submission_id": str(uuid4()), "question": "Which effect is identified?"}
+    assert owner.post(url + "/questions", json=next_body).status_code == 409
+    next_body["expected_question_id"] = first["question_id"]
+    updated = owner.post(url + "/questions", json=next_body).raise_for_status().json()
+    assert updated["question_id"] != first["question_id"]
+    assert start(owner, study, request) == run
+    assert owner.post(ROOT, json={**request, "submission_id": str(uuid4())}).status_code == 409
+    newest = start(owner, study)
+    assert newest["question_revision"] == 2 and newest["question"] == next_body["question"]
+    assert len({item["selection_sha256"] for item in (original, run, newest)}) == 3
+    assert original["context_sha256"] == run["context_sha256"] == newest["context_sha256"]
+    for item in (original, run, newest):
+        assert owner.get(f"{ROOT}/{item['id']}").json() == item
+    with Session(engine()) as db:
+        assert db.scalar(select(func.count()).select_from(ContextRevision)) == count
+
+
+def test_question_only_proposal_is_idempotent_and_does_not_move_the_pack(owner):
+    study = make_study(owner)
+    base = "/api/conversations/" + study.conversation
+    with Session(engine()) as db:
+        turn = ChatTurn(
+            id=uuid4(), conversation_id=UUID(study.conversation), number=1, submission_id=uuid4(),
+            request_hash="a" * 64, text="Apply the question.",
+            inputs={"mode": "context", "context_revision_id": str(study.revision)},
+            status="succeeded", stage="complete", trace_id=uuid4(),
+            reply=Reply.model_validate({"text": "Review this.", "analysis_brief": {
+                "question": "What is the average effect?", "outcome_columns": [study.columns[2]],
+            }}).model_dump(mode="json"),
+        )
+        db.add(turn)
+        db.commit()
+        path = f"{base}/turns/{turn.id}/apply-context"
+    saved = owner.post(path).raise_for_status().json()
+    assert saved["question_id"] and saved["context_revision_id"] == str(study.revision)
+    assert owner.post(path).json() == saved
+    run = start(owner, study)
+    assert run["question_revision"] == 1 and run["question"] == "What is the average effect?"
+
+
+def test_timing_is_reviewed_with_the_pack_and_cannot_outlive_its_source(owner):
+    study = make_study(owner)
+    base = f"/api/versions/{study.version}/context/revisions"
+    saved = owner.post(base, json={
+        "submission_id": str(uuid4()), "expected_revision_id": str(study.revision), "state": "reviewed",
+        "edits": [{"action": "add", "key": "dataset.study_process",
+                   "statement": {"value": "The assignment started in 2025."}}],
+    }).raise_for_status().json()
+    name = next(key for key, item in saved["content"]["dataset"]["study_process"].items() if "2025" in item["value"])
+    timing = {"source_key": "dataset.study_process." + name,
+              "authority": {"time": "audit_clock", "outcome": "eligible", "common_start": "2025", "frequency": "year"}}
+    body = {"submission_id": str(uuid4()), "expected_revision_id": saved["id"], "state": "reviewed", "temporal": timing}
+    revised = owner.post(base, json=body).raise_for_status().json()
+    replay = owner.post(base, json=body).raise_for_status().json()
+    assert replay["id"] == revised["id"] and replay["content"] == revised["content"]
+    reopened = owner.get(base + "/" + revised["id"] + "/read", params={"key": "dataset"}).json()["content"]
+    assert reopened["temporal"]["source_key"] == timing["source_key"]
+    assert reopened["temporal"]["authority"]["common_start"] == "2025"
+    assert not reopened.get("analysis_brief")
+    withdraw = {"submission_id": str(uuid4()), "expected_revision_id": revised["id"], "state": "reviewed",
+                "edits": [{"action": "withdraw", "key": timing["source_key"], "reason": "Incorrect timing"}]}
+    assert owner.post(base, json=withdraw).status_code in {400, 422}
+    cleared = owner.post(base, json={**withdraw, "temporal": "remove"}).raise_for_status().json()
+    assert not cleared["content"].get("temporal")

@@ -43,7 +43,7 @@ def main() -> None:
             "Does that establish that lunch causes higher reading scores? Explain using the supplied account and what we just computed. Do not run another computation.",
         ]
         for number, message in enumerate(messages):
-            selected = [report["artifacts"][-1]["id"]] if number == 1 and report["artifacts"] else []
+            selected = [report["artifacts"][-1]["id"]] if report["artifacts"] else []
             response = client.post(
                 base + "/turns",
                 json={

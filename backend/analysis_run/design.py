@@ -3,20 +3,26 @@
 from collections import defaultdict
 from collections.abc import Callable
 from copy import deepcopy
+from functools import partial
 from typing import Literal
 
 from pydantic import BaseModel
 
 from backend.analysis_run.contracts import AnchorKind, EvidenceQuery, canonical_bytes, fingerprint
 from backend.analysis_run.design_contracts import (
+    CodingEnvironment,
     CoverageReview,
     DecisionProposal,
     DesignCheckpoint,
     DesignDisposition,
+    ImplementationReview,
+    InputReview,
     Investigation,
     LimitationReview,
     PendingInquiry,
     PendingLimitation,
+    ReviewReceipt,
+    SavedDecision,
     ScientificChallengeReceipt,
     ScientificProposal,
     ScientificReview,
@@ -27,10 +33,10 @@ from backend.analysis_run.design_contracts import (
 from backend.analysis_run.design_evidence import (
     DesignLimit,
     EvidenceAliases,
+    Passage,
     ScopeReader,
-    exact_reviewed_compound_key,
-    is_reviewed_identity,
-    outcome_safe,
+    input_decisions,
+    review_batches,
 )
 from backend.analysis_run.design_instructions import (
     AUTHOR_INQUIRY,
@@ -38,6 +44,7 @@ from backend.analysis_run.design_instructions import (
     EVIDENCE_CITATIONS,
     FROZEN_INPUT_RULES,
     INDEPENDENT_REVIEW,
+    INPUT_REVIEW,
     LIMITATION_REVIEW,
     POLICY_RECORD,
     POLICY_REVISION,
@@ -48,52 +55,49 @@ from backend.analysis_run.design_instructions import (
     SYNTHESIS_GUIDANCE,
     TEMPORAL_SELECTION,
 )
-from backend.analysis_run.design_ports import (
-    DesignModel,
-    DesignProviderUnavailable,
-    DesignRepository,
-    MetadataProbe,
-)
+from backend.analysis_run.design_ports import DesignRepository
 from backend.analysis_run.design_synthesis import SynthesisFinding, synthesis_view
 from backend.analysis_run.design_temporal import TemporalInspection, TemporalRequest
 from backend.analysis_run.handoffs import (
     Handoffs,
     current_decisions,
     decision_frontier,
+    decision_revisions,
     material_review_digest,
     material_subjects,
     reopen,
+    reopen_decisions,
     require_effect_target_scope,
-    resolved_claim_evidence,
-    save_decisions,
+    review_obligations,
     validate_material_review,
+    validate_resolutions,
+    validate_selection_rules,
     validate_temporal_evidence,
 )
-from backend.analysis_run.policy import (
-    FULL_COLUMN_RANK_RULE,
-    ClaimSpec,
-    PolicyRejected,
+from backend.analysis_run.model import AnalysisModel, AnalysisProviderUnavailable, AnalysisResponseLimit
+from backend.analysis_run.policy import PolicyRejected, policy_digest
+from backend.analysis_run.policy_bindings import (
     anchored_parameters,
     bind_anchored_parameters,
     bind_effect_results,
     bind_step_dependencies,
     expand_anchored_labels,
+    frozen_claim_evidence,
     reconcile_source_row_key,
-    require_declared_optimizer,
-    require_solution_identification,
     resolve_binding_keys,
     unique,
+    validate_window_key_coverage,
+)
+from backend.analysis_run.policy_support import (
     validate_assignment_inference,
     validate_causal_support,
     validate_comparative_trajectory,
-    validate_finite_test_tail,
     validate_instrumented_fit_support,
-    validate_policy,
+    validate_method_reporting,
     validate_rank_gate_witnesses,
-    validate_row_identity,
     validate_serial_inference,
-    validate_window_key_coverage,
 )
+from backend.analysis_run.policy_validation import validate_policy
 from backend.analysis_run.ports import FrozenInputs, RunRecord
 from backend.context.contracts import (
     DatasetStatement,
@@ -111,10 +115,6 @@ class DesignYield(Exception):
 
 
 REJECTED_PROPOSAL_BYTES = 24_576
-RESPONSE_LIMIT_REPAIR = (
-    "The provider stopped before completing the response. Keep explanations concise "
-    "and include all required fields in one complete record."
-)
 
 
 def output_allowance(schema: type[BaseModel], payload: dict[str, object]) -> int:
@@ -123,7 +123,7 @@ def output_allowance(schema: type[BaseModel], payload: dict[str, object]) -> int
         ordinary = min(24_576, 12_288 + 768 * (len(columns) if isinstance(columns, list) else 0))
         cutoffs = payload.get("draft_provider_cutoffs")
         if type(cutoffs) is not int:
-            cutoffs = int(payload.get("last_rejection") == RESPONSE_LIMIT_REPAIR)
+            cutoffs = 0
         return min(32_768, ordinary + 8192 * max(0, min(cutoffs, 2)))
     if schema is ScientificReview:
         if payload.get("review_mode") == "challenge":
@@ -138,24 +138,26 @@ def output_allowance(schema: type[BaseModel], payload: dict[str, object]) -> int
 
 class DesignController:
     def __init__(
-        self, store: DesignRepository, model: DesignModel, probe: MetadataProbe, run: RunRecord,
+        self, store: DesignRepository, model: AnalysisModel, run: RunRecord,
         inputs: FrozenInputs, reader: Callable[[EvidenceQuery], bytes],
         *, should_yield: Callable[[], bool] | None = None, token_ceiling: int | None = None,
         observed_tokens: Callable[[BaseModel], int] | None = None,
         column_storage: Callable[[], dict[str, CsvRepresentation]] | None = None,
+        environment: CodingEnvironment,
         temporal_inspection: TemporalInspection | None = None,
     ) -> None:
-        self.store, self.model, self.probe = store, model, probe
+        self.store, self.model = store, model
         self.run, self.inputs, self.read = run, inputs, reader
         self.should_yield = should_yield
         self.token_ceiling = token_ceiling
         self.observed_tokens = observed_tokens
         self.column_storage = column_storage
         self.temporal_inspection = temporal_inspection
+        self.environment = environment
         self.column_labels = {item.column_id: item.name for item in inputs.column_roster}
         self.columns = set(self.column_labels)
         self.entries = dict(statement_entries(inputs.content))
-        self.brief = inputs.content.analysis_brief
+        self.brief = inputs.brief
         self.dataset_keys = {key for key in self.entries if key.startswith("dataset.")}
         self.question_keys = brief_source_keys(self.brief) if self.brief else set()
         if isinstance(self.brief, HistoricalBrief):
@@ -169,14 +171,10 @@ class DesignController:
         self.links: dict[str, set[str]] = defaultdict(set)
         self.descriptions: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
         self.by_anchor: dict[tuple[str, str], set[str]] = defaultdict(set)
-        self.identities: dict[str, set[str]] = defaultdict(set)
-        self.row_keys: dict[tuple[str, ...], set[str]] = defaultdict(set)
-        column_names = {name: cid for cid, name in self.column_labels.items()}
+        self.column_by_name: dict[str, str] = {}
+        self.question = Passage("question", "question", inputs.question)
+        self.labels = {cid: Passage.column(cid, name) for cid, name in self.column_labels.items()}
         for key, statement in self.entries.items():
-            if statement.status == "reviewed" and (key.startswith("dataset.") or key.startswith("columns.")):
-                declared = exact_reviewed_compound_key(statement.value, column_names)
-                if declared and (not key.startswith("columns.") or key.split(".")[1] in declared):
-                    self.row_keys[declared].add(key)
             for cite in statement.citations:
                 self.by_anchor["source", str(cite.source_id)].add(key)
             if statement.status == "withdrawn":
@@ -196,33 +194,30 @@ class DesignController:
                         self.links[participant.id].add(key)
             if key.startswith("columns.") and statement.status == "reviewed":
                 _, cid, field, _ = key.split(".", 3)
-                if field in {"definition", "concept", "entity", "construction"} and is_reviewed_identity(statement.value):
-                    self.identities[cid].add(key)
                 if field in {"definition", "collection_time", "reference_period", "derivation", "missingness"}:
-                    if outcome_safe(statement.value):
-                        self.descriptions[cid].append((field, statement.value, key))
+                    self.descriptions[cid].append((field, statement.value, key))
         question = selected_question(self.brief) if self.brief else None
         self.anchors = set(question.outcome_columns) | {
             cid for exposure in question.exposures for cid in exposure.column_ids
         } if question else set()
 
-    def _asked[T: BaseModel](
+    def _asked[T: BaseModel, R](
         self, version: int, state: DesignCheckpoint, work: str, schema: type[T],
-        instruction: str, payload: dict[str, object], validate: Callable[[T], None] | None = None,
-    ) -> tuple[int, T]:
+        instruction: str, payload: dict[str, object], validate: Callable[[T], R],
+    ) -> tuple[int, R]:
         repairs = state.pending_model_repairs.setdefault(work, [])
         # A killed worker can leave a reservation without either a result or a
         # recorded repair. Allow one replacement for that interrupted attempt.
         if state.pending_model_calls.get(work, 0) - len(repairs) >= 2:
-            raise DesignProviderUnavailable(f"Design could not recover the interrupted {work} call.")
-        instructions = FROZEN_INPUT_RULES + "\n\n" + instruction
+            raise AnalysisProviderUnavailable(f"Design could not recover the interrupted {work} call.")
+        instructions = instruction if schema is InputReview else FROZEN_INPUT_RULES + "\n\n" + instruction
         response_schema = scientific_response_schema() if schema is ScientificProposal else schema.model_json_schema()
         while True:
             scoped_payload = {**payload, **({"last_rejection": repairs[-1]} if repairs else {})}
             if schema in {ScientificProposal, ScientificReview} and len(repairs) > 1:
                 scoped_payload["earlier_rejections"] = repairs[-4:-1]
-            if schema is ScientificProposal and RESPONSE_LIMIT_REPAIR in repairs:
-                scoped_payload["draft_provider_cutoffs"] = repairs.count(RESPONSE_LIMIT_REPAIR)
+            if schema is ScientificProposal and work in state.output_cutoffs:
+                scoped_payload["draft_provider_cutoffs"] = state.output_cutoffs[work]
             if schema is ScientificProposal and repairs and state.pending_rejected_proposal is not None:
                 scoped_payload["previous_rejected_proposal"] = state.pending_rejected_proposal.model_dump(mode="json")
             # Reserve wire size plus the typed output allowance. Provider
@@ -236,7 +231,7 @@ class DesignController:
             state.model_tokens_reserved += reserved
             state.model_calls += 1
             state.pending_model_calls[work] = state.pending_model_calls.get(work, 0) + 1
-            version = self.store.save(self.run, version, state, f"Reserved {reserved} token units for Design work {work}.")
+            version = self.store.save(self.run, version, state, f"Reserved {reserved} token units for Design work {work}.", publish=False)
             rejected_proposal = None
             try:
                 result = self.model.ask(schema, instructions, scoped_payload)
@@ -248,41 +243,69 @@ class DesignController:
                 observed = self.observed_tokens(result) if self.observed_tokens else 0
                 if observed:
                     state.model_tokens_observed += observed
-                    version = self.store.save(self.run, version, state, f"Provider reported {observed} tokens for {work}.")
-                if validate is not None:
-                    validate(result)
-            except (DesignProviderUnavailable, PolicyRejected) as error:
-                if isinstance(error, DesignProviderUnavailable) and error.observed_tokens:
+                    version = self.store.save(self.run, version, state, f"Provider reported {observed} tokens for {work}.", publish=False)
+                accepted = validate(result)
+            except (AnalysisProviderUnavailable, PolicyRejected) as error:
+                if isinstance(error, AnalysisProviderUnavailable) and error.observed_tokens:
                     state.model_tokens_observed += error.observed_tokens
                     version = self.store.save(
-                        self.run, version, state, f"Provider reported {error.observed_tokens} tokens for {work}.",
+                        self.run, version, state, f"Provider reported {error.observed_tokens} tokens for {work}.", publish=False,
                     )
                 rejection = str(error)
-                limit = 2 if rejection == RESPONSE_LIMIT_REPAIR else 1
-                if repairs.count(rejection) >= limit:
+                if isinstance(error, AnalysisResponseLimit):
+                    if state.output_cutoffs.get(work, 0) >= 2:
+                        raise
+                    state.output_cutoffs[work] = state.output_cutoffs.get(work, 0) + 1
+                elif rejection in repairs:
                     raise
                 repairs.append(rejection)
-                if schema is ScientificProposal and not isinstance(error, DesignProviderUnavailable):
+                if schema is ScientificProposal and not isinstance(error, AnalysisProviderUnavailable):
                     state.pending_rejected_proposal = rejected_proposal
                 version = self.store.save(self.run, version, state, f"Registered a distinct repair for Design work {work}.")
                 if self.continue_later(version, state):
                     raise DesignYield from None
             else:
+                state.output_cutoffs.pop(work, None)
                 del state.pending_model_calls[work]
                 del state.pending_model_repairs[work]
                 if schema is ScientificProposal:
                     state.pending_rejected_proposal = None
-                return version, result
+                return version, accepted
+
+    def _review_inputs(self, version: int, state: DesignCheckpoint, items: list[Passage]) -> int:
+        for batch in review_batches(items, state):
+            payload: dict[str, object] = {
+                "items": [{"item": index, **entry.data} for index, entry in enumerate(batch)],
+            }
+            if self.question.allowed(state):
+                payload["approved_question"] = self.inputs.question
+            version, decisions = self._asked(
+                version, state, "input_review", InputReview, INPUT_REVIEW, payload,
+                partial(input_decisions, batch),
+            )
+            state.input_reviews.update(decisions)
+            if not self.question.allowed(state):
+                break
+            withheld = sum(value != "allow" for value in decisions.values())
+            version = self.store.save(
+                self.run, version, state,
+                f"Reviewed {len(batch)} frozen inputs for prior findings. Withheld {withheld}.",
+                publish=bool(withheld),
+            )
+            if self.continue_later(version, state):
+                raise DesignYield
+        return version
 
     def _context(self, state: DesignCheckpoint, aliases: EvidenceAliases | None = None) -> dict[str, object]:
         root_keys = sorted(self.dataset_keys | self.question_keys)
+        inspection = self._inspection(state)
         return {
             "question": self.inputs.question,
             "dataset_evidence_keys": root_keys[:32],
             "dataset_scope_has_more_keys": len(root_keys) > 32,
             "study_synthesis": self._synthesis_payload(state, synthesis_view(state.synthesis), aliases),
-            **({"temporal_inspection": self.temporal_inspection.menu(),
-                "temporal_observations": state.temporal_observations} if self.temporal_inspection else {}),
+            **({"temporal_inspection": inspection.menu(),
+                "temporal_observations": state.temporal_observations} if inspection else {}),
         }
 
     @staticmethod
@@ -303,36 +326,55 @@ class DesignController:
         ids = {item.id for item in page.inventory}
         if not ids or not ids <= self.columns or ids & state.coverage.keys():
             raise DesignLimit("The frozen column inventory did not advance its stable-ID roster.")
+        descriptions = {
+            item.id: sorted(self.descriptions[item.id], key=lambda pair: pair[0] != "definition")[:2]
+            for item in page.inventory
+        }
+        previews = {
+            key: Passage.statement(key, self.entries[key])
+            for fields in descriptions.values() for _, _, key in fields
+        }
+        version = self._review_inputs(version, state, [
+            self.question, *(self.labels[item.id] for item in page.inventory), *previews.values(),
+        ])
+        if not self.question.allowed(state):
+            state.phase = "stopped"
+            state.disposition = DesignDisposition(
+                kind="scientific_limitation",
+                reason="The question could disclose a prior finding. Ask the study question without a suggested answer.",
+            )
+            return version, "Withheld the question before Design because prior findings could not be ruled out."
         batch: list[dict[str, object]] = [
-            {"id": item.id, "label": (item.label[:100] if outcome_safe(item.label) else "[Withheld]"),
+            {"id": item.id, "label": (self.column_labels[item.id][:100] if self.labels[item.id].allowed(state) else "[Withheld]"),
              "relationship_count": len(self.links[item.id])}
             for item in page.inventory
         ]
         source_keys: dict[str, list[str]] = {}
         for row, item in zip(batch, page.inventory, strict=True):
-            fields = sorted(self.descriptions[item.id], key=lambda pair: pair[0] != "definition")
-            row["reviewed_meaning_timing"] = [{"field": field, "text": value[:120]} for field, value, _ in fields[:2]]
+            fields = [field for field in descriptions[item.id] if previews[field[2]].allowed(state)]
+            row["reviewed_meaning_timing"] = [{"field": field, "text": value[:120]} for field, value, _ in fields]
             row["relationship_pointers"] = sorted(self.links[item.id])[:2]
             if len(canonical_bytes(batch)) > 8192:
                 row.pop("reviewed_meaning_timing")
                 row.pop("relationship_pointers")
             else:
-                source_keys[item.id] = [key for _, _, key in fields[:2]]
+                source_keys[item.id] = [key for _, _, key in fields]
 
         visible = synthesis_view(state.synthesis)
-        prior_findings = {item.id: item for item in visible}
+        prior_findings = {item.id for item in visible}
 
-        def check(review: CoverageReview) -> None:
+        def check(review: CoverageReview) -> CoverageReview:
             submitted = unique((cid for group in review.groups for cid in group.column_ids), "inventory disposition")
-            if submitted != {item.id for item in page.inventory} or submitted & state.coverage.keys():
+            if submitted != ids:
                 raise PolicyRejected("The review must cover each requested column exactly once.")
             for update in review.synthesis_updates:
                 if not unique(update.column_ids, "synthesis column") <= ids:
                     raise PolicyRejected("Synthesis updates must name columns from the current inventory page.")
-                if not update.statement.strip() or not outcome_safe(update.statement):
+                if not update.statement.strip():
                     raise PolicyRejected("A synthesis update must contain an outcome-blind lead or question.")
                 if update.related_finding and update.related_finding not in prior_findings:
                     raise PolicyRejected("Relate a synthesis update only to a finding offered on this page.")
+            return review
 
         version, reviewed = self._asked(
             version, state, f"coverage_{state.inventory_pages}", CoverageReview,
@@ -368,7 +410,11 @@ class DesignController:
         self, version: int, state: DesignCheckpoint, reader: ScopeReader,
         keys: set[str], role: Literal["author", "skeptic", "followup"],
     ) -> int:
-        for pages in reader.exact(keys, role):
+        def review(passages: list[Passage]) -> None:
+            nonlocal version
+            version = self._review_inputs(version, state, passages)
+
+        for pages in reader.exact(keys, role, review):
             version = self.store.save(
                 self.run, version, state, f"Completed a frozen {role} evidence scope in {pages} page(s).",
             )
@@ -377,15 +423,13 @@ class DesignController:
         return version
 
     def _collect(
-        self, version: int, state: DesignCheckpoint, reader: ScopeReader, plan: Investigation,
-        role: Literal["author", "skeptic", "followup"], *, automatic: bool = False,
+        self, version: int, state: DesignCheckpoint, reader: ScopeReader,
+        role: Literal["author", "skeptic", "followup"], plan: Investigation | None = None,
     ) -> int:
-        if automatic:
+        if plan is None:
             relevant = {cid for cid, item in state.coverage.items() if item.disposition != "unused"} | self.anchors
-            identity = {key for keys in self.identities.values() for key in keys}
-            row_keys = {key for keys in self.row_keys.values() for key in keys}
             linked = {key for cid in relevant for key in self.links[cid]}
-            mandatory = self.question_keys | identity | row_keys | {
+            mandatory = self.question_keys | {
                 key for key, record in self.entries.items()
                 if isinstance(record, Relationship) and record.status == "reviewed"
                 and (record.kind in {"assignment_rule", "selection_rule"} or key in linked)
@@ -398,7 +442,7 @@ class DesignController:
                 key for cid in relevant for key in self.by_anchor["column", cid]
                 if key.startswith("columns.")
             }
-            version = self._read_exact(version, state, reader, definitions, role)
+            return self._read_exact(version, state, reader, definitions, role)
         requested = set(plan.exact_keys) | {
             key for item in plan.inquiries for key in self.by_anchor[item.kind, item.id]
         }
@@ -407,11 +451,10 @@ class DesignController:
             if not self._novel_probe(state, probe.name, probe.keys):
                 continue
             state.probe_fingerprints.append(self._probe_key(probe.name, probe.keys))
-            try:
-                observation = self.probe.run(probe.name, probe.keys)
-            except OSError:
-                observation = f"{probe.name}: unavailable for admitted metadata."
-            state.probe_notes.append(observation)
+            passed = (len(probe.keys) == len(set(probe.keys)) if probe.name == "distinct_metadata_keys"
+                      else all(key in self.columns for key in probe.keys))
+            result = "passed" if passed else "failed"
+            state.probe_notes.append(f"{probe.name}: {result} for {len(probe.keys)} exact metadata identities.")
         for check in plan.temporal_checks:
             self._record_temporal(state, check)
         return version
@@ -460,12 +503,19 @@ class DesignController:
             and self._probe_key(name, keys) not in state.probe_fingerprints
         )
 
+    def _inspection(self, state: DesignCheckpoint) -> TemporalInspection | None:
+        inspection = self.temporal_inspection
+        if inspection is None:
+            return None
+        source = state.evidence.get(inspection.source_key)
+        return inspection if source and not source.masked and source.status == "reviewed" else None
+
     def _novel_temporal(self, state: DesignCheckpoint, check: TemporalRequest) -> bool:
-        return (self.temporal_inspection is not None and len(state.temporal_observations) < 8
+        return (self._inspection(state) is not None and len(state.temporal_observations) < 8
                 and fingerprint(check.model_dump()) not in state.probe_fingerprints)
 
     def _record_temporal(self, state: DesignCheckpoint, check: TemporalRequest) -> bool:
-        inspection = self.temporal_inspection
+        inspection = self._inspection(state)
         if inspection is None or not self._novel_temporal(state, check):
             return False
         state.probe_fingerprints.append(fingerprint(check.model_dump()))
@@ -473,27 +523,29 @@ class DesignController:
         return True
 
     def _menu_payload(
-        self, menu: dict[str, tuple[str, AnchorKind | None, str]],
+        self, state: DesignCheckpoint, menu: dict[str, tuple[str, AnchorKind | None, str]],
     ) -> list[dict[str, object]]:
         result: list[dict[str, object]] = []
         for handle, (mode, kind, identity) in menu.items():
             statement = self.entries.get(identity)
             hint = ""
-            if kind == "column":
+            if kind == "column" and self.labels[identity].allowed(state):
                 hint = self.column_labels[identity]
-            elif statement is not None:
+            elif statement is not None and Passage.statement(identity, statement).allowed(state):
                 hint = statement.value
             result.append({
                 "handle": handle, "mode": mode, "kind": kind, "id": identity,
-                "safe_hint": hint[:120] if hint and outcome_safe(hint) else None,
+                "safe_hint": hint[:120] if hint else None,
             })
         return result
 
-    def _resolve(self, plan: WorkPlan, menu: dict[str, tuple[str, AnchorKind | None, str]]) -> Investigation:
+    def _resolve(
+        self, state: DesignCheckpoint, plan: WorkPlan, menu: dict[str, tuple[str, AnchorKind | None, str]],
+    ) -> Investigation:
         selected = unique(plan.scope_handles, "offered scope handle")
         if not selected <= menu.keys():
             raise PolicyRejected("Select only exact handles from the offered scope menu.")
-        if plan.temporal_checks and self.temporal_inspection is None:
+        if plan.temporal_checks and self._inspection(state) is None:
             raise PolicyRejected("Temporal checks require an offered reviewed temporal inspection.")
         inquiries = []
         exact = []
@@ -510,50 +562,56 @@ class DesignController:
             ):
                 raise PolicyRejected("Copy each reporting group label and its exact excerpt from the Question.")
         return Investigation.model_validate({
-            "premise": plan.premise, "inquiries": inquiries, "exact_keys": exact,
-            "probes": plan.probes, "temporal_checks": plan.temporal_checks,
-            "requested_breakdowns": plan.requested_breakdowns, "assignment_grain": plan.assignment_grain,
-            "baseline_adjustment_needed": plan.baseline_adjustment_needed,
-            "assignment_group_observed": plan.assignment_group_observed,
-            "pre_intervention_comparison_available": plan.pre_intervention_comparison_available,
+            **plan.model_dump(exclude={"scope_handles"}), "inquiries": inquiries, "exact_keys": exact,
         })
 
     def _approach(self, version: int, state: DesignCheckpoint, reader: ScopeReader) -> tuple[int, str]:
         role: Literal["author", "skeptic"] = "skeptic" if state.phase == "skeptic_plan" else "author"
         if state.pending_inquiry is None:
-            version = self._collect(
-                version, state, reader, Investigation(premise="Load known frozen prerequisites."),
-                role, automatic=True,
-            )
+            version = self._collect(version, state, reader, role)
             menu = self._scope_menu(state)
 
-            def check(plan: WorkPlan) -> None:
-                self._resolve(plan, menu)
+            evidence: EvidenceAliases | None = None
 
-            payload = {**self._context(state), "role": role, "offered_scopes": self._menu_payload(menu)}
+            def check(plan: WorkPlan) -> Investigation:
+                resolved = self._resolve(state, plan, menu)
+                if key := resolved.source_row_key:
+                    if evidence is None:
+                        raise PolicyRejected("Only the independent planning pass may identify the source row key.")
+                    columns = unique(key.columns, "source key column")
+                    if not columns <= self.column_by_name.keys():
+                        raise PolicyRejected("Use exact frozen column names for the source row key.")
+                    key.evidence_keys = evidence.decode(key.evidence_keys)
+                    if any(state.evidence[k].status != "reviewed" or state.evidence[k].conflicts_with for k in key.evidence_keys):
+                        raise PolicyRejected("Use reviewed, unconflicted evidence for a source row key.")
+                    key_ids = {self.column_by_name[name] for name in columns}
+                    if all(k.startswith("columns.") and k.split(".")[1] not in key_ids for k in key.evidence_keys):
+                        raise PolicyRejected("Cite evidence about the declared source key.")
+                return resolved
+
+            payload = {**self._context(state), "role": role, "offered_scopes": self._menu_payload(state, menu)}
             if role == "skeptic":
-                study_records: list[dict[str, object]] = []
-                keys = list(dict.fromkeys([
+                keys = [
                     *self.comparison_keys, *sorted(self.question_keys | self.dataset_keys),
                     *self._synthesis_keys(state), *state.required_evidence_keys,
-                ]))
-                for key in keys:
-                    evidence = state.evidence.get(key)
-                    if evidence is not None and not evidence.masked:
-                        record = evidence.model_dump(mode="json")
-                        if len(canonical_bytes([*study_records, record])) <= 4096:
-                            study_records.append(record)
-                payload["frozen_study_evidence"] = EvidenceAliases(study_records).rows
+                    *(k for k in state.evidence if k.startswith("columns.")),
+                ]
+                evidence = EvidenceAliases(reader.admitted([], optional=keys, limit=4096))
+                payload["frozen_study_evidence"] = evidence.rows
+                payload["column_names"] = {
+                    cid: self.column_labels[cid] for key in evidence.keys.values() for cid in state.evidence[key].participants
+                    if cid in self.columns and self.column_labels[cid] in self.column_by_name
+                }
             version, proposed = self._asked(
                 version, state, state.phase, WorkPlan,
                 "\n\n".join([SKEPTIC_INQUIRY if role == "skeptic" else AUTHOR_INQUIRY, SCOPE_SELECTION, SYNTHESIS_GUIDANCE]
-                            + ([TEMPORAL_SELECTION] if self.temporal_inspection else [])),
+                            + ([TEMPORAL_SELECTION] if self._inspection(state) else [])),
                 payload, check,
             )
-            state.pending_inquiry = PendingInquiry(role=role, plan=self._resolve(proposed, menu))
+            state.pending_inquiry = PendingInquiry(role=role, plan=proposed)
             version = self.store.save(self.run, version, state, "Registered required frozen inquiry scopes.")
         plan = state.pending_inquiry.plan
-        version = self._collect(version, state, reader, plan, role)
+        version = self._collect(version, state, reader, role, plan)
         state.plans.append(plan)
         state.pending_inquiry = None
         state.phase = "author_plan" if role == "skeptic" else "proposal"
@@ -570,56 +628,51 @@ class DesignController:
     ) -> tuple[int, str]:
         before = state.phase
         if state.pending_proposal is not None:
-            return self._complete_proposal(version, state, reader, state.pending_proposal)
+            pending = state.pending_proposal
+            return self._complete_proposal(version, state, reader, pending, decision_revisions(state, pending.decisions))
         necessary = [
             key for key in state.required_evidence_keys if key in state.evidence and state.evidence[key].masked
         ]
         if necessary:
             state.disposition = DesignDisposition(
-                kind="scientific_limitation", reason="A required frozen evidence record inseparably exposes a prior result.",
+                kind="scientific_limitation", reason="A required record was withheld because it could reveal a prior finding.",
                 evidence_keys=necessary,
             )
             state.active_policy_revision = None
             state.phase = "stopped"
             return version, "Stopped because a material prerequisite would expose a prior result."
-        row_key_evidence = sorted({key for keys in self.row_keys.values() for key in keys})
+        independent = state.plans[0]
+        row_key = independent.source_row_key
         referenced = [
-            *self.comparison_keys, *row_key_evidence, *sorted(self.question_keys | self.dataset_keys),
+            *self.comparison_keys, *(row_key.evidence_keys if row_key else []), *sorted(self.question_keys | self.dataset_keys),
             *(objected.evidence_key for objected in state.objections), *state.required_evidence_keys,
             *self._synthesis_keys(state),
             *(state.limitation_objection.evidence_keys if state.limitation_objection else []),
         ]
-        admitted = reader.admitted(referenced)
-        aliases = EvidenceAliases(admitted)
-        admitted_ids: set[str] = set()
-        for item in admitted:
-            participants = item.get("participants")
-            if isinstance(participants, list):
-                admitted_ids.update(str(cid) for cid in participants)
-        admitted_ids |= {key for key, row in state.coverage.items() if row.disposition != "unused"}
+        aliases = EvidenceAliases(reader.admitted(referenced))
+        material_columns = {key for key, item in state.coverage.items() if item.disposition != "unused"}
+        admitted_ids = material_columns | self.anchors | {
+            cid for key in aliases.keys.values() for cid in state.evidence[key].participants
+        }
         if state.inventory_pages == 1:
             # A single reviewed page fits the bounded inventory. Preserve its
             # columns as possible bindings even if the relevance review deprioritized them.
             admitted_ids |= self.columns
-        admitted_ids |= self.anchors | self.identities.keys()
-        admitted_ids |= {cid for key in self.row_keys for cid in key}
-        if state.proposal and state.proposal.policy:
-            admitted_ids |= {binding.column_id for binding in state.proposal.policy.data.bindings}
-        previous_bindings = {
-            binding.column_id: binding.id
-            for binding in state.proposal.policy.data.bindings
-        } if state.proposal and state.proposal.policy else {}
+        if row_key:
+            admitted_ids.update(self.column_by_name[name] for name in row_key.columns)
+        previous = state.proposal.policy if state.proposal else None
+        previous_bindings = {item.column_id: item.id for item in previous.data.bindings} if previous else {}
+        admitted_ids.update(previous_bindings)
         source_storage = self.column_storage() if self.column_storage else {}
         offered_columns = [
             {"id": item.column_id, "binding_id": previous_bindings.get(item.column_id, f"column_{index + 1}"),
-             "label": item.name[:120] if outcome_safe(item.name) else "[Withheld]",
+             "label": item.name[:120],
              "source_storage": source_storage.get(item.name) or "unspecified",
              "inventory_relevance": state.coverage[item.column_id].disposition}
-            for index, item in enumerate(self.inputs.column_roster) if item.column_id in admitted_ids
+            for index, item in enumerate(self.inputs.column_roster)
+            if item.column_id in admitted_ids and self.labels[item.column_id].allowed(state)
         ]
         offered = {item["id"] for item in offered_columns}
-        material_columns = {key for key, item in state.coverage.items() if item.disposition != "unused"}
-        requested_breakdowns = state.plans[0].requested_breakdowns if state.plans else []
         payload: dict[str, object] = {
             **self._context(state, aliases),
             "evidence": aliases.rows,
@@ -629,61 +682,51 @@ class DesignController:
             ],
             "column_bindings": offered_columns,
             "material_inventory": {"count": len(material_columns)},
-            "requested_breakdowns": [item.model_dump() for item in requested_breakdowns],
-            "reviewed_source_row_keys": [
-                {"column_ids": list(cids), "evidence_handles": [alias for alias, key in aliases.keys.items() if key in keys]}
-                for cids, keys in self.row_keys.items()
-            ],
-            "reviewed_identity_bindings": [
-                {"column_id": cid, "evidence_handles": [alias for alias, key in aliases.keys.items() if key in self.identities[cid]]}
-                for cid in sorted(self.identities)
-            ],
+            "requested_breakdowns": [item.model_dump() for item in independent.requested_breakdowns],
+            "independent_source_row_key": aliases.preview(row_key.model_dump()) if row_key else None,
             "allowed_column_ids": sorted(offered),
             "probe_observations": state.probe_notes,
             "open_decisions": state.open_decisions,
-            "independent_design_requirements": state.plans[0].premise if state.plans else None,
-            "independent_assignment_grain": state.plans[0].assignment_grain if state.plans else None,
-            "independent_baseline_adjustment_needed": state.plans[0].baseline_adjustment_needed if state.plans else None,
-            "independent_assignment_group_observed": state.plans[0].assignment_group_observed if state.plans else None,
-            "independent_pre_intervention_comparison_available": (
-                state.plans[0].pre_intervention_comparison_available if state.plans else None
-            ),
+            "independent_design_requirements": independent.premise,
+            "independent_assignment_grain": independent.assignment_grain,
+            "independent_baseline_adjustment_needed": independent.baseline_adjustment_needed,
+            "independent_assignment_group_observed": independent.assignment_group_observed,
+            "independent_pre_intervention_comparison_available": independent.pre_intervention_comparison_available,
             "material_objections": aliases.preview([item.model_dump(mode="json") for item in state.objections[-8:]]),
         }
         if state.limitation_objection is not None:
             payload["review_of_proposed_limitation"] = aliases.preview(
                 state.limitation_objection.model_dump(mode="json")
             )
-        if before == "reconsider" and state.proposal:
+        current = current_decisions(state)
+        if before == "reconsider" and previous:
+            if state.coding_reviews:
+                payload["implementation_gaps"] = state.coding_reviews[0].review.model_dump(mode="json")["gaps"]
             payload["open_effect_targets"] = state.open_effect_targets
-            payload["previous_policy"] = aliases.preview(
-                state.proposal.policy.model_dump(mode="json") if state.proposal.policy else None
-            )
+            payload["previous_policy"] = aliases.preview(previous.model_dump(mode="json"))
             payload["affected_decisions"] = aliases.preview([
-                decision.model_dump(mode="json") for decision in current_decisions(state).values()
+                decision.model_dump(mode="json") for decision in current.values()
                 if decision.id in state.open_decisions
             ])
             payload["preserve_unaffected_decisions"] = aliases.preview([
-                decision.model_dump(mode="json") for decision in current_decisions(state).values()
+                decision.model_dump(mode="json") for decision in current.values()
                 if decision.id not in state.open_decisions
             ])
 
-        def check(draft: ScientificProposal) -> None:
+        def check(draft: ScientificProposal) -> tuple[ScientificProposal, list[SavedDecision]]:
             draft.evidence_keys = aliases.decode(draft.evidence_keys)
             for decision in draft.decisions:
                 decision.evidence_keys = aliases.decode(decision.evidence_keys)
             if draft.policy:
-                if before == "reconsider" and state.proposal and state.proposal.policy:
+                if before == "reconsider" and previous:
                     # A revision can edit reopened claims. Restore the exact pinned claims and
                     # decisions outside that scope rather than depend on the model copying them.
                     open_ids = set(state.open_decisions)
-                    pinned = {
-                        claim.id: claim for claim in state.proposal.policy.claims if claim.id not in open_ids
-                    }
+                    pinned = {claim.id: claim for claim in previous.claims if claim.id not in open_ids}
                     draft.policy.claims = [claim for claim in draft.policy.claims if claim.id not in pinned]
                     draft.decisions = [
                         decision for decision in draft.decisions
-                        if decision.id in open_ids or decision.id not in current_decisions(state)
+                        if decision.id in open_ids or decision.id not in current
                     ]
                 else:
                     pinned = {}
@@ -697,7 +740,7 @@ class DesignController:
                         ))
                 draft.policy.claims.extend(claim.model_copy(deep=True) for claim in pinned.values())
             if draft.limitation:
-                if not draft.limitation or not outcome_safe(draft.limitation):
+                if not draft.limitation.strip():
                     raise PolicyRejected("Describe the scientific limitation without using a target result.")
                 if not draft.evidence_keys:
                     raise PolicyRejected("A scientific limitation needs delivered frozen evidence.")
@@ -708,7 +751,7 @@ class DesignController:
                         "Consider the recorded timeline before stopping. Explain what the frozen data supports "
                         "about observed periods and cohorts, then separately assess identification and uncertainty."
                     )
-                return
+                return draft, []
             assert draft.policy is not None
             if not {item.column_id for item in draft.policy.data.bindings} <= offered:
                 raise PolicyRejected("Copy column_id only from this work item's offered column_bindings.")
@@ -726,21 +769,13 @@ class DesignController:
                     "Use number or text for these frozen bindings because they cannot be represented as signed "
                     "64-bit integers: " + ", ".join(noninteger) + "."
                 )
-            reader.assert_material_read({key for claim in draft.policy.claims for key in claim.evidence_keys})
+            cited = {key for claim in draft.policy.claims for key in claim.evidence_keys}
+            reader.assert_material_read(cited)
             resolve_binding_keys(draft.policy)
-            if len(self.row_keys) == 1 and len(draft.policy.data.source_views) == 1 and not draft.policy.data.joins:
-                key_columns, witness = next(iter(self.row_keys.items()))
-                reconcile_source_row_key(draft.policy, key_columns)
-                name = "frozen_source_row_key"
-                if name not in {claim.id for claim in draft.policy.claims}:
-                    if len(draft.policy.claims) >= 64:
-                        raise PolicyRejected("Reserve one claim for the exact reviewed source row key.")
-                    labels = {column.column_id: column.name for column in self.inputs.column_roster}
-                    statement = "The frozen source observation key includes " + " and ".join(labels[cid] for cid in key_columns) + "."
-                    keys = sorted(witness)
-                    draft.policy.claims.append(ClaimSpec(id=name, statement=statement, basis="supplied_fact", evidence_keys=keys))
-                    draft.decisions.append(DecisionProposal(id=name, statement=statement, evidence_keys=keys))
-            validate_row_identity(draft.policy, set(self.identities))
+            if row_key and len(draft.policy.data.source_views) == 1 and not draft.policy.data.joins:
+                reconcile_source_row_key(draft.policy, tuple(self.column_by_name[name] for name in row_key.columns))
+                if not set(row_key.evidence_keys) <= cited:
+                    raise PolicyRejected("Cite the independent source row key evidence in the policy claims.")
             bind_step_dependencies(draft.policy)
             bind_effect_results(draft.policy)
             bind_anchored_parameters(draft.policy)
@@ -749,24 +784,18 @@ class DesignController:
                 require_execution_contract=True,
             )
             validate_temporal_evidence(draft.policy, state.evidence)
-            validate_assignment_inference(
-                draft.policy,
-                state.plans[0].assignment_grain if state.plans else None,
-                state.plans[0].assignment_group_observed if state.plans else None,
-            )
-            validate_comparative_trajectory(
-                draft.policy, state.plans[0].pre_intervention_comparison_available if state.plans else None,
-            )
+            validate_assignment_inference(draft.policy, independent.assignment_grain, independent.assignment_group_observed)
+            validate_comparative_trajectory(draft.policy, independent.pre_intervention_comparison_available)
             validate_instrumented_fit_support(draft.policy)
             validate_serial_inference(draft.policy)
             validate_window_key_coverage(draft.policy)
             validate_rank_gate_witnesses(draft.policy)
-            validate_causal_support(draft.policy, state.plans[0].baseline_adjustment_needed if state.plans else None)
+            validate_causal_support(draft.policy, independent.baseline_adjustment_needed)
             bound = {binding.column_id for binding in draft.policy.data.bindings}
             unbound = material_columns - bound
             omitted = [item["label"] for item in offered_columns if item["id"] in unbound]
             rationale = draft.policy.data.unbound_columns_rationale
-            if omitted and (not rationale or not rationale.strip() or not outcome_safe(rationale)):
+            if omitted and (not rationale or not rationale.strip()):
                 raise PolicyRejected(
                     f"The policy omits {len(omitted)} relevant or unresolved inventory columns, including "
                     + ", ".join(omitted[:8])
@@ -779,7 +808,7 @@ class DesignController:
                 if result.id in effects and "estimate" in (result.measures or []):
                     for dimension in result.dimensions:
                         indices[dimension.name].update(dimension.indices)
-            for breakdown in requested_breakdowns:
+            for breakdown in independent.requested_breakdowns:
                 if not any(set(breakdown.labels) <= labels for labels in indices.values()):
                     raise PolicyRejected(
                         "The Question requests separate primary estimates for "
@@ -787,101 +816,15 @@ class DesignController:
                         + ". Use these exact labels in a shared ResultSpec dimension. A pooled estimate "
                         "or a label appearing only in a diagnostic does not provide these requested estimates."
                     )
-            for step in draft.policy.steps:
-                require_declared_optimizer(step)
-                optimization = step.method.optimization
-                if optimization is None:
-                    continue
-                solver = optimization.solver
-                if solver is None:
-                    raise PolicyRejected(
-                        f"Step {step.id} declares numerical optimization. Seal one exact callable, "
-                        "algorithm, objective gradient and scalar controls in method.optimization.solver."
-                    )
-                require_solution_identification(step.method)
-                if optimization.scaling is None:
-                    raise PolicyRejected(
-                        f"Step {step.id} must declare method.optimization.scaling and the units of its solver tolerance. "
-                        "Use initial objective magnitude or one exact positive fixed divisor."
-                    )
-                if solver.callable == "scipy.optimize.minimize":
-                    if optimization.scaling.method != "initial_objective_magnitude":
-                        raise PolicyRejected(
-                            f"Step {step.id} must condition the direct minimizer in every original and reference fit. "
-                            "Set optimization.scaling.method to initial_objective_magnitude and state the solver tolerance "
-                            "on that normalized scale. Scale the full objective and its derivatives by the same factor."
-                        )
-                    misnamed = [control.name for control in solver.controls
-                                if control.name != "tol" and not control.name.startswith("options.")]
-                    if misnamed:
-                        raise PolicyRejected(
-                            f"Step {step.id} uses scipy.optimize.minimize. Put "
-                            + ", ".join(misnamed)
-                            + " in its options dictionary. Encode each as options.<name> in solver.controls. "
-                            "The generic top-level tolerance tol is distinct from options.ftol or options.gtol."
-                        )
-            for diagnostic in draft.policy.checks:
-                if (diagnostic.requirement == "full_rank_design_matrix"
-                        and diagnostic.decision_rule != FULL_COLUMN_RANK_RULE):
-                    raise PolicyRejected(
-                        f"Check {diagnostic.id} must determine full column rank from the fitted design matrix. "
-                        f"Set its decision_rule to: {FULL_COLUMN_RANK_RULE} "
-                        "Declare pass and adverse outcome labels, and specify the terms and coding of the "
-                        "actual matrix in the owning method."
-                    )
-                if (
-                    diagnostic.kind in {"diagnostic", "sensitivity"}
-                    and len(diagnostic.valid_outcomes) > 1
-                    and not diagnostic.decision_rule
-                ):
-                    raise PolicyRejected(
-                        f"Check {diagnostic.id} has multiple scientific outcomes. Set its decision_rule to the "
-                        "exact predicate for each outcome, including threshold and sample. "
-                        "Use a numeric diagnostic result if no categorical threshold is justified."
-                    )
-            for result in draft.policy.results:
-                validate_finite_test_tail(result)
-                measures = result.measures or []
-                wald = result.inference.wald if result.inference else None
-                if wald is not None and wald.reporting_transform is None:
-                    raise PolicyRejected(
-                        f"Result {result.id} must declare how Wald inference moves from the fitted scale "
-                        "to reporting units. Set inference.wald.reporting_transform to identity or exponential."
-                    )
-                if "count" in measures and not result.count_rule:
-                    raise PolicyRejected(
-                        f"Result {result.id} must state the exact population and arithmetic for count in result.count_rule."
-                    )
-                if "standard_error" in measures and (
-                    result.inference is None or not result.inference.standard_error_rule
-                ):
-                    raise PolicyRejected(
-                        f"Result {result.id} must seal the exact standard-error formula and divisor "
-                        "or degrees-of-freedom correction in inference.standard_error_rule."
-                    )
-                if "degrees_of_freedom" in (result.measures or []) and (
-                    result.inference is None or not result.inference.degrees_of_freedom_rule
-                ):
-                    raise PolicyRejected(
-                        f"Result {result.id} reports degrees_of_freedom. Seal its exact calculation "
-                        "in inference.degrees_of_freedom_rule."
-                    )
-                if (
-                    "p_value" in (result.measures or []) and result.inference is not None
-                    and result.inference.wald is None and result.inference.test_calibration is None
-                ):
-                    raise PolicyRejected(
-                        f"Result {result.id} reports a p-value outside the direct Wald contract. Give the exact "
-                        "statistic, null reference construction and tail formula in inference.test_calibration."
-                    )
-            if before == "reconsider" and state.proposal and state.proposal.policy:
-                require_effect_target_scope(state.proposal.policy, draft.policy, state.open_effect_targets)
-            save_decisions(state.model_copy(deep=True), draft.decisions)
+            validate_method_reporting(draft.policy)
+            if before == "reconsider" and previous:
+                require_effect_target_scope(previous, draft.policy, state.open_effect_targets)
+            return draft, decision_revisions(state, draft.decisions)
 
-        version, draft = self._asked(version, state, before, ScientificProposal, self._author_instruction(state), payload, check)
+        version, (draft, revisions) = self._asked(
+            version, state, before, ScientificProposal, self._author_instruction(state), payload, check,
+        )
         if draft.limitation:
-            if not draft.evidence_keys or not set(draft.evidence_keys) <= state.evidence.keys():
-                raise PolicyRejected("A scientific limitation requires delivered frozen evidence.")
             state.pending_limitation = PendingLimitation(
                 originating_phase="reconsider" if before == "reconsider" else "proposal",
                 reason=draft.limitation, evidence_keys=draft.evidence_keys,
@@ -890,10 +833,11 @@ class DesignController:
             return version, "Queued independent critique of the proposed scientific limitation."
         state.pending_proposal = draft
         version = self.store.save(self.run, version, state, "Saved the proposed policy pending bound evidence.")
-        return self._complete_proposal(version, state, reader, draft)
+        return self._complete_proposal(version, state, reader, draft, revisions)
 
     def _complete_proposal(
         self, version: int, state: DesignCheckpoint, reader: ScopeReader, draft: ScientificProposal,
+        revisions: list[SavedDecision],
     ) -> tuple[int, str]:
         policy = draft.policy
         assert policy is not None
@@ -915,11 +859,13 @@ class DesignController:
                 "disposition": "relevant", "revision": previous.revision + 1,
                 "reason": "The scientific policy binds this stable column and its known linked evidence was reviewed.",
             })
-        save_decisions(state, draft.decisions)
+        state.decisions.extend(revisions)
+        state.open_decisions = []
+        state.open_effect_targets = []
         state.proposal = draft
         state.pending_proposal = None
         state.phase = "critique"
-        return version, "Recorded the proposed scientific policy and its decision revisions."
+        return version, "Saved the procedure for review. " + "; ".join(item.statement for item in revisions[:2])
 
     def _review_limitation(
         self, version: int, state: DesignCheckpoint, reader: ScopeReader, proposed: PendingLimitation,
@@ -929,13 +875,14 @@ class DesignController:
             *state.required_evidence_keys, *self._synthesis_keys(state),
         ]))
 
-        def check(review: LimitationReview) -> None:
-            if not review.summary.strip() or not outcome_safe(review.summary):
+        def check(review: LimitationReview) -> LimitationReview:
+            if not review.summary.strip():
                 raise PolicyRejected("State an outcome-blind reason for the limitation verdict.")
             review.evidence_keys = aliases.decode(review.evidence_keys)
             if not review.evidence_keys:
                 raise PolicyRejected("Cite at least one delivered evidence record for the limitation verdict.")
             reader.assert_material_read(set(review.evidence_keys))
+            return review
 
         version, review = self._asked(
             version, state, "limitation_review", LimitationReview, LIMITATION_REVIEW,
@@ -962,7 +909,7 @@ class DesignController:
         if state.pending_limitation is not None:
             return self._review_limitation(version, state, reader, state.pending_limitation)
         if state.pending_inquiry is not None:
-            version = self._collect(version, state, reader, state.pending_inquiry.plan, "followup")
+            version = self._collect(version, state, reader, "followup", state.pending_inquiry.plan)
             state.pending_inquiry = None
             return version, "Completed a registered material inquiry."
         proposal = state.proposal
@@ -990,7 +937,9 @@ class DesignController:
                 "first_period": labels[0], "last_period": labels[-1], "period_count": len(labels),
                 **({"period_labels": labels} if period_parameter.kind != "month_span" else {}),
             }}
+        obligations = review_obligations(policy, len(self.columns))
         challenge_input = fingerprint({
+            "obligations": obligations,
             "policy_revision": policy_revision, "evidence": sorted(offered_evidence.values()),
             "synthesis": self._synthesis_payload(state, synthesis_view(state.synthesis), aliases),
         })
@@ -1001,16 +950,19 @@ class DesignController:
         for column in self.inputs.column_roster:
             coverage = state.coverage.get(column.column_id)
             if column.column_id not in bound_columns and coverage and coverage.disposition in unbound_by_disposition:
-                label = column.name[:120] if outcome_safe(column.name) else "[Withheld]"
+                label = column.name[:120] if self.labels[column.column_id].allowed(state) else "[Withheld]"
                 unbound_by_disposition[coverage.disposition].append(label)
 
-        def check(review: ScientificReview) -> None:
-            plan = self._resolve(review.followup, menu) if review.followup is not None else None
-            new_probe = plan is not None and any(
-                self._novel_probe(state, probe.name, probe.keys) for probe in plan.probes
-            )
-            new_temporal = plan is not None and any(self._novel_temporal(state, item) for item in plan.temporal_checks)
-            new_scope = bool(plan and (plan.inquiries or plan.exact_keys or new_probe or new_temporal))
+        def check(review: ScientificReview) -> tuple[ScientificReview, Investigation | None]:
+            if review.followup and review.followup.source_row_key:
+                raise PolicyRejected("Use a review objection to challenge a source row key.")
+            plan = self._resolve(state, review.followup, menu) if review.followup is not None else None
+            if plan:
+                plan.probes = [probe for probe in plan.probes if self._novel_probe(state, probe.name, probe.keys)]
+            new_scope = bool(plan and (
+                plan.inquiries or plan.exact_keys or plan.probes
+                or any(self._novel_temporal(state, item) for item in plan.temporal_checks)
+            ))
             if review.action == "evidence_needed":
                 if not new_scope:
                     raise PolicyRejected("Request a concrete unused scope or named probe, or state the unresolved premise.")
@@ -1031,12 +983,14 @@ class DesignController:
                 if any((objection.evidence_key, cid) in prior_objections for cid in objection.decision_ids):
                     raise PolicyRejected("A resolved objection needs new exact evidence to reopen the same decision.")
             if needs_challenge:
-                if not review.summary.strip() or not outcome_safe(review.summary):
-                    raise PolicyRejected("Give an outcome-blind scientific reason for the critique verdict.")
+                if not review.summary.strip():
+                    raise PolicyRejected("Give a reason for the scientific verdict.")
                 if review.action == "accept":
                     checks = review.scientific_checks
+                    if checks is not None:
+                        validate_resolutions(policy, obligations, checks)
                     if checks is None or any(
-                        not item.strip() or not outcome_safe(item)
+                        not item.strip()
                         for item in (
                             checks.identification, checks.counterfactual, checks.mean_structure,
                             checks.inference_support, checks.numerical_contract,
@@ -1052,23 +1006,25 @@ class DesignController:
                 if review.action == "accept":
                     validate_material_review(policy, review, active_evidence)
                     validate_temporal_evidence(policy, state.evidence)
+            return review, plan
 
         review_mode = "challenge" if needs_challenge else "assessment"
         review_prompt = SCIENTIFIC_CHALLENGE if needs_challenge else INDEPENDENT_REVIEW
-        version, review = self._asked(
+        version, (review, plan) = self._asked(
             version, state, "scientific_challenge" if needs_challenge else "critique", ScientificReview,
             "\n\n".join([review_prompt, EVIDENCE_CITATIONS, SYNTHESIS_GUIDANCE, SCOPE_SELECTION]
-                        + ([TEMPORAL_SELECTION] if self.temporal_inspection else [])), {
+                        + ([TEMPORAL_SELECTION] if self._inspection(state) else [])), {
                 **self._context(state, aliases),
                 "independent_inquiry": aliases.preview(state.plans[0].model_dump(mode="json")),
                 "evidence": aliases.rows,
                 "allowed_evidence_handles": list(offered_evidence),
                 "review_evidence_claims": aliases.preview([
                     {"claim_id": claim_id, "evidence_keys": keys}
-                    for claim_id, keys in resolved_claim_evidence(policy, set(offered_evidence.values())).items()
+                    for claim_id, keys in frozen_claim_evidence(policy.claims, set(offered_evidence.values())).items()
                 ]),
                 "review_claim_ids": [claim.id for claim in policy.claims],
                 "requested_breakdowns": [item.model_dump() for item in state.plans[0].requested_breakdowns],
+                **({"required_scope_resolutions": obligations} if obligations and needs_challenge else {}),
                 "review_column_coverage": {
                     "reviewed": len(state.coverage),
                     "bound": len(bound_columns),
@@ -1091,16 +1047,11 @@ class DesignController:
                 **({"completed_challenge": {
                     "summary": challenge.summary, "checks": challenge.checks.model_dump(mode="json"),
                 }} if not needs_challenge and challenge else {}),
-                "reviewed_identity_bindings": [
-                    {"column_id": cid, "evidence_handles": [alias for alias, key in aliases.keys.items() if key in self.identities[cid]]}
-                    for cid in sorted(self.identities)
-                ],
-                "reviewed_source_row_keys": [
-                    {"column_ids": list(cids), "evidence_handles": [alias for alias, key in aliases.keys.items() if key in keys]}
-                    for cids, keys in self.row_keys.items()
-                ],
+                "independent_source_row_key": (
+                    aliases.preview(state.plans[0].source_row_key.model_dump()) if state.plans and state.plans[0].source_row_key else None
+                ),
                 "review_row_key": "Check the complete source row key independently of the analysis or inference unit, and the duplicate/missing integrity gates. Check that required placebo and receipt IDs are distinct.",
-                "offered_scopes": self._menu_payload(menu),
+                "offered_scopes": self._menu_payload(state, menu),
                 "recorded_probe_observations": state.probe_notes,
                 "decisions": aliases.preview([item.model_dump(mode="json") for item in state.decisions[-40:]]),
                 "required_material_subjects": (
@@ -1109,12 +1060,8 @@ class DesignController:
             }, check,
         )
         if review.action == "evidence_needed":
-            assert review.followup is not None
+            assert plan is not None
             state.followups += 1
-            plan = self._resolve(review.followup, menu)
-            plan.probes = [
-                probe for probe in plan.probes if self._novel_probe(state, probe.name, probe.keys)
-            ]
             state.pending_inquiry = PendingInquiry(role="followup", plan=plan)
             return version, "Registered a scoped material inquiry for independent review."
         if review.action == "unresolved":
@@ -1130,7 +1077,7 @@ class DesignController:
             state.followups += 1
             for objection in review.objections:
                 reopen(state, objection, frontier)
-            return version, "Reopened the affected scientific decisions for review."
+            return version, "Reopened " + ", ".join(state.open_decisions) + ". " + review.summary
         if needs_challenge:
             assert review.scientific_checks is not None
             state.scientific_challenge = ScientificChallengeReceipt(
@@ -1139,20 +1086,71 @@ class DesignController:
             return version, "Accepted the scientific challenge and queued the material assessments."
         state.scientific_review = review
         state.review_digest = material_review_digest(policy, review, frontier)
-        state.phase = "seal"
-        return version, "Accepted the independent review of the exact scientific frontier."
+        state.phase = "coding_review"
+        return version, "Scientific review passed. " + review.summary
+
+    def _coding_review(self, version: int, state: DesignCheckpoint) -> tuple[int, str]:
+        from backend.analysis_run.coding_instructions import IMPLEMENTABILITY
+
+        assert state.proposal and state.proposal.policy
+        policy = state.proposal.policy
+        frontier = decision_frontier(state)
+        digest = policy_digest(policy, self.run.selection_sha256, frontier)
+        decisions = current_decisions(state)
+        results = {r.id for r in policy.results}
+        effects = {e.id for e in policy.effects}
+        prior = state.coding_reviews
+
+        def validate(review: ImplementationReview) -> ImplementationReview:
+            for gap in review.gaps:
+                if not set(gap.decision_ids) <= decisions.keys() or not set(gap.result_ids) <= results or (
+                    not set(gap.effect_target_ids) <= effects
+                ):
+                    raise PolicyRejected("Use only the exact decision, result and effect IDs in the draft.")
+                if not gap.ambiguity.strip() or not gap.alternatives.strip():
+                    raise PolicyRejected("Identify the missing decision and its competing implementations.")
+            if not review.gaps:
+                validate_selection_rules(policy, review)
+            if not review.summary.strip():
+                raise PolicyRejected("Summarize the implementability verdict.")
+            return review
+
+        version, verdict = self._asked(
+            version, state, "coding_review", ImplementationReview, IMPLEMENTABILITY,
+            {"question": self.inputs.question, "policy": policy.model_dump(mode="json"),
+             "review_step_ids": [step.id for step in policy.steps],
+             "allowed_decision_ids": list(decisions),
+             "decisions": {key: item.statement for key, item in decisions.items()},
+             "environment": self.environment.model_dump(mode="json"),
+             "previous_review": prior[0].review.model_dump(mode="json") if prior else None},
+            validate,
+        )
+        prior.append(ReviewReceipt(
+            draft_sha256=digest, requirements_sha256=self.environment.requirements_sha256, review=verdict,
+        ))
+        if not verdict.gaps:
+            state.phase = "seal"
+            return version, "Coding review passed. " + verdict.summary
+        if len(prior) == 2:
+            state.phase = "stopped"
+            state.disposition = DesignDisposition(
+                kind="operational_incomplete", reason="Unresolved implementation choice. " + verdict.summary,
+            )
+            return version, state.disposition.reason
+        reopen_decisions(state, {key for gap in verdict.gaps for key in gap.decision_ids},
+                         {key for gap in verdict.gaps for key in gap.effect_target_ids})
+        return version, "Coding requested clarification. " + verdict.summary
 
     def advance(self, version: int, state: DesignCheckpoint) -> str:
         working = deepcopy(state)
         reader = ScopeReader(self.read, working)
-        if not outcome_safe(self.inputs.question):
-            working.phase = "stopped"
-            working.disposition = DesignDisposition(
-                kind="scientific_limitation", reason="The frozen Question includes prior target-result information.",
-            )
-            self.store.save(self.run, version, working, "Stopped because the Question exposes a prior result.")
-            return working.phase
         try:
+            if working.coverage or working.phase != "coverage":
+                if not self.question.allowed(working):
+                    raise DesignLimit("This unfinished run lacks a reviewed question. Start a new analysis.")
+                self.column_by_name = {
+                    name: cid for cid, name in self.column_labels.items() if self.labels[cid].allowed(working)
+                }
             if working.phase == "coverage":
                 version, summary = self._coverage(version, working, reader)
             elif working.phase in {"skeptic_plan", "author_plan"}:
@@ -1161,7 +1159,13 @@ class DesignController:
                 version, summary = self._proposal(version, working, reader)
             elif working.phase == "critique":
                 version, summary = self._review(version, working, reader)
+            elif working.phase == "coding_review":
+                version, summary = self._coding_review(version, working)
             elif working.phase == "seal":
+                if not working.coding_reviews:
+                    working.phase = "coding_review"
+                    self.store.save(self.run, version, working, "Queued implementability review.")
+                    return working.phase
                 assert working.proposal and working.proposal.policy
                 if working.scientific_review is None:
                     working.phase = "critique"
@@ -1174,7 +1178,7 @@ class DesignController:
             self.store.save(self.run, version, working, summary)
         except DesignYield:
             return "yielded"
-        except (PolicyRejected, DesignLimit, DesignProviderUnavailable) as error:
+        except (PolicyRejected, DesignLimit, AnalysisProviderUnavailable) as error:
             current = self.store.checkpoint(self.run.id)
             if current is not None and current[1].phase == state.phase:
                 current_version, original = current
@@ -1183,9 +1187,9 @@ class DesignController:
                 original.receipts = working.receipts
                 original.phase = "stopped"
                 original.disposition = DesignDisposition(
-                    kind="operational_failure" if isinstance(error, DesignProviderUnavailable) else "operational_incomplete",
+                    kind="operational_failure" if isinstance(error, AnalysisProviderUnavailable) else "operational_incomplete",
                     reason=str(error),
-                    retryable=isinstance(error, DesignProviderUnavailable),
+                    retryable=isinstance(error, AnalysisProviderUnavailable),
                 )
                 self.store.save(self.run, current_version, original, "Stopped before scientific policy acceptance.")
             return "stopped"

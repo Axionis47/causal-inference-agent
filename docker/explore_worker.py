@@ -171,7 +171,9 @@ def queued_jobs():
         except FileNotFoundError:
             # A producer can rename .preparing between enumeration and stat.
             continue
-        if (job / "ready").exists() and not (job / "result.json").exists():
+        # Only the published name can claim a job, even if a bind mount
+        # still exposes the staging directory after the producer renames it.
+        if job.suffix != ".preparing" and (job / "ready").exists() and not (job / "result.json").exists():
             yield job
 
 

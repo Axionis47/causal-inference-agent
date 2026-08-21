@@ -1,6 +1,6 @@
 """Model Access, exploration runner, and private file adapters for Chat."""
 
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid5
 
 from pydantic import BaseModel
@@ -9,7 +9,6 @@ from backend import model_access
 from backend.chat.persistence import ChatTurnJournal
 from backend.chat.ports import ChatNotFound
 from backend.chat.postgres import PostgresChat
-from backend.chat.prompts import DISCUSS
 from backend.chat.runtime_ports import InvalidChatOutput
 from backend.execution import runner
 from backend.responses import ProposedReply, Reply
@@ -17,27 +16,18 @@ from backend.storage import LocalFiles
 
 
 class PreparedChatModel:
-    def ask(
+    def ask[T: BaseModel](
         self,
-        schema: type[BaseModel],
+        schema: type[T],
         prompt: str,
         payload: dict[str, object],
         model: str,
         images: list[bytes],
-        *,
-        choices: dict[str, list[str]] | None = None,
-    ) -> BaseModel:
-        # A pending older turn can still use the reply shape named by its frozen prompt.
-        provider_contract = ProposedReply if schema is Reply and prompt == DISCUSS else schema
-        encoded = (
-            model_access.encode_schema(provider_contract.model_json_schema(), choices=choices)
-            if choices is not None or provider_contract is not schema
-            else None
-        )
+    ) -> T:
+        encoded = model_access.provider_schema(ProposedReply) if schema is Reply else None
         try:
-            return model_access.structured(
-                model_access.prepare(schema, prompt, payload, model, images=images, encoded_schema=encoded)
-            )
+            request = model_access.prepare(schema, prompt, payload, model, images=images, encoded_schema=encoded)
+            return cast(T, model_access.structured(request))
         except model_access.InvalidModelOutput as error:
             raise InvalidChatOutput(str(error), error.raw) from error
 
@@ -84,7 +74,7 @@ class LocalChatArtifactFiles:
 
     def exploration_inputs(self, conversation_id: UUID, artifact_id: UUID) -> dict[str, bytes]:
         return {
-            f"artifact_{artifact_id}/{name}": self._read(entry)
+            name: self._read(entry)
             for name, entry in self._manifest(conversation_id, artifact_id).items()
             if name.endswith((".csv", ".json", ".png", ".txt")) and isinstance(entry, dict)
         }

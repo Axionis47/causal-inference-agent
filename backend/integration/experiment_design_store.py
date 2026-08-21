@@ -31,18 +31,13 @@ class ExperimentDesignStore:
         row = self.db.get(ExperimentDesignState, run_id, populate_existing=True)
         return (row.version, DesignCheckpoint.model_validate(row.checkpoint)) if row else None
 
-    def policies(self, run_id: UUID) -> list[PolicySummary]:
-        state = self.checkpoint(run_id)
-        current = state[1].active_policy_revision if state else None
+    def policies(self, run_id: UUID, current: int | None = None) -> list[PolicySummary]:
+        summaries = select(
+            ExperimentPolicy.revision, ExperimentPolicy.digest, ExperimentPolicy.record["created_at"].astext,
+        ).where(ExperimentPolicy.run_id == run_id).order_by(ExperimentPolicy.revision.desc())
         return [
-            PolicySummary(
-                revision=row.revision, digest=row.digest, created_at=PolicyRecord.model_validate(row.record).created_at,
-                is_current=row.revision == current,
-            )
-            for row in self.db.scalars(
-                select(ExperimentPolicy).where(ExperimentPolicy.run_id == run_id)
-                .order_by(ExperimentPolicy.revision.desc())
-            )
+            PolicySummary(revision=revision, digest=digest, created_at=created_at, is_current=revision == current)
+            for revision, digest, created_at in self.db.execute(summaries)
         ]
 
     def policy(self, run_id: UUID, revision: int) -> PolicyRecord | None:
@@ -67,7 +62,7 @@ class ExperimentDesignStore:
 
     def save(
         self, run: RunRecord, expected_version: int, state: DesignCheckpoint, summary: str,
-        policy: PolicyRecord | None = None, *, resume: bool = False,
+        policy: PolicyRecord | None = None, *, resume: bool = False, publish: bool = True,
     ) -> int:
         row = self._lock(run, expected_version)
         if resume and self.db.scalar(select(ExperimentLiveIntent.id).where(
@@ -77,7 +72,7 @@ class ExperimentDesignStore:
             raise DesignConflict("A live execution was admitted. A scientific change requires a new Analysis Run.")
         row.version += 1
         if resume:
-            state.active_delivery_id = enqueue_design(self.db, run.id)
+            state.active_delivery_id = None if state.phase == "stopped" else enqueue_design(self.db, run.id)
         row.checkpoint = state.model_dump(mode="json")
         if policy is not None:
             self.db.add(ExperimentPolicy(
@@ -86,7 +81,8 @@ class ExperimentDesignStore:
             if settings().experiment_coding_enabled:
                 self.db.flush()
                 enqueue_coding(self.db, run.id, policy.revision, policy.digest)
-        self.append_event(run, state.phase, summary)
+        if publish:
+            self.append_event(run, state.phase, summary)
         if policy is not None and settings().experiment_coding_enabled:
             self.db.flush()
             self.append_event(run, "coding_queued", "Queued synthetic Coding for the accepted policy.")

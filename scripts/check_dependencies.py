@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FEATURES = ("backend.chat", "backend.analysis_run")
-CHAT_RECORDS = {"Conversation", "ChatTurn", "ChatArtifact", "ChatContextSelection"}
+CHAT_RECORDS = {"Conversation", "ChatTurn", "ChatArtifact", "ChatContextSelection", "ChatQuestion"}
 CHAT_PACKAGE = "backend.chat"
 CHAT_POSTGRES = f"{CHAT_PACKAGE}.postgres"
 CHAT_PORTS = f"{CHAT_PACKAGE}.ports"
@@ -17,10 +17,10 @@ CHAT_ADAPTERS = {
 CHAT_WIRING = {
     "backend.integration.chat": {
         f"{CHAT_PACKAGE}.adapters": {"ExplorationSandbox", "LocalChatArtifactFiles", "PreparedChatModel"},
-        f"{CHAT_PACKAGE}.application": {"ChatApplication"},
+        f"{CHAT_PACKAGE}.application": {"ChatApplication", "ConversationAccess"},
         f"{CHAT_PACKAGE}.delivery": {"ProcrastinateChatQueue"},
         CHAT_PORTS: {"ConversationScopeReader"},
-        CHAT_POSTGRES: {"PostgresChat"},
+        CHAT_POSTGRES: {"PostgresChat", "applied_titles"},
         f"{CHAT_PACKAGE}.worker": {"ChatTurnProcessor"},
     },
     "backend.integration.http": {
@@ -28,7 +28,7 @@ CHAT_WIRING = {
         f"{CHAT_PACKAGE}.routes": {"router"},
     },
     "backend.main": {CHAT_PORTS: CHAT_ERRORS},
-    "backend.integration.analysis_run": {CHAT_PORTS: {"ChatNotFound", "ConversationScope"}},
+    "backend.integration.analysis_run": {CHAT_PORTS: {"ChatNotFound"}},
 }
 
 DATASET_RECORDS = {"Dataset", "DatasetVersion"}
@@ -59,11 +59,10 @@ CONTEXT_PUBLIC = {
         "AnalysisBrief", "AppliedQuestion", "BriefClaim", "HistoricalBrief", "BriefVariable", "ColumnIdentity", "ContextContent",
         "ContextEdit", "DatasetStatement", "Relationship", "Statement", "QuestionSelection", "brief_source_keys", "selected_question",
         "empty_content", "statement_entries",
-        "Concept", "Participant", "SourceReference", "Status",
+        "TemporalAuthority", "Concept", "Participant", "SourceReference", "Status",
     },
     f"{CONTEXT_PACKAGE}.ports": {
-        "BoundContextRevision", "ChatContext", "ChatContextProposal", "ContextConflict",
-        "ContextNotFound", "ContextRevisionReader", "SavedContextDisplay",
+        "ChatContext", "ChatContextProposal", "ContextConflict", "ContextNotFound",
     },
     f"{CONTEXT_PACKAGE}.selection": {"project_context"},
 }

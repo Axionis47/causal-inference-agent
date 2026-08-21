@@ -17,16 +17,14 @@ class InvalidChatOutput(ValueError):
 
 
 class ChatModel(Protocol):
-    def ask(
+    def ask[T: BaseModel](
         self,
-        schema: type[BaseModel],
+        schema: type[T],
         prompt: str,
         payload: dict[str, object],
         model: str,
         images: list[bytes],
-        *,
-        choices: dict[str, list[str]] | None = None,
-    ) -> BaseModel: ...
+    ) -> T: ...
 
 
 class ChatSandbox(Protocol):

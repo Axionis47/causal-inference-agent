@@ -5,9 +5,14 @@ import io
 from dataclasses import dataclass
 from hashlib import sha256
 
-from backend.analysis_run.live_projection import LiveRejected
 from backend.analysis_run.policy import ScientificPolicy
 from backend.analysis_run.ports import FrozenInputs
+
+
+class LiveRejected(ValueError):
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(detail)
+        self.code = code
 
 
 @dataclass(frozen=True)

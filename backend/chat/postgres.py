@@ -3,16 +3,18 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import asdict
 from typing import Any
 from uuid import UUID, uuid5
 
-from sqlalchemy import Engine, func, select, text, update
+from sqlalchemy import Select, Subquery, func, select, update
 from sqlalchemy.orm import Session
 
-from backend.chat.contracts import ConversationView
-from backend.chat.persistence import Artifact, Turn, TurnSubmission
-from backend.models import ChatArtifact, ChatContextSelection, ChatTurn, Conversation, now
+from backend.chat.contracts import ConversationView, TurnProgress
+from backend.chat.persistence import Artifact, TranscriptUsage, Turn, TurnSubmission
+from backend.context.contracts import QuestionSelection
+from backend.db import try_worker_lock
+from backend.handoffs import QuestionRevision
+from backend.models import ChatArtifact, ChatContextSelection, ChatQuestion, ChatTurn, Conversation, now
 
 
 def _turn(row: ChatTurn) -> Turn:
@@ -46,12 +48,13 @@ def _artifact(row: ChatArtifact) -> Artifact:
     return Artifact(row.id, row.turn_id, deepcopy(row.record), tuple(row.files), row.created_at)
 
 
+def applied_titles() -> Subquery:
+    return select(ChatQuestion.id, ChatQuestion.selection["question"].astext.label("title")).subquery()
+
+
 class PostgresChat:
     def __init__(self, db: Session):
         self.db = db
-
-    def conversation_version(self, identity: UUID) -> UUID | None:
-        return self.db.scalar(select(Conversation.version_id).where(Conversation.id == identity))
 
     def conversation(self, identity: UUID, *, lock: bool = False) -> ConversationView | None:
         query = select(Conversation).where(Conversation.id == identity)
@@ -84,28 +87,32 @@ class PostgresChat:
         self.db.flush()
         return ConversationView.model_validate(row)
 
-    def selected_revision(self, conversation: ConversationView) -> UUID | None:
-        selected = self.db.scalar(
-            select(ChatContextSelection.revision_id)
+    def question(self, conversation: UUID, identity: UUID | None = None) -> QuestionRevision | None:
+        query = select(ChatQuestion).where(ChatQuestion.conversation_id == conversation)
+        if identity:
+            query = query.where(ChatQuestion.id == identity)
+        row = self.db.scalar(query.order_by(ChatQuestion.revision.desc()).limit(1))
+        return QuestionRevision(
+            row.id, row.revision, row.context_revision_id,
+            QuestionSelection.model_validate(row.selection), row.request_hash,
+        ) if row else None
+
+    def add_question(self, conversation: UUID, record: QuestionRevision) -> None:
+        self.db.add(ChatQuestion(
+            id=record.id, conversation_id=conversation, revision=record.revision,
+            context_revision_id=record.context_revision_id, request_hash=record.request_hash,
+            selection=record.selection.model_dump(mode="json"),
+        ))
+
+    def selections(self, conversation: ConversationView) -> tuple[UUID | None, dict[UUID, UUID]]:
+        # At most one selection per turn, with a 60-turn conversation limit.
+        rows = self.db.execute(
+            select(ChatContextSelection.turn_id, ChatContextSelection.revision_id)
             .where(ChatContextSelection.conversation_id == conversation.id)
-            .order_by(ChatContextSelection.created_at.desc())
-            .limit(1)
+            .order_by(ChatContextSelection.created_at.desc(), ChatContextSelection.turn_id.desc())
         )
-        return selected or conversation.context_revision_id
-
-    def selections(self, conversation_id: UUID) -> dict[UUID, UUID]:
-        return {
-            turn_id: revision_id
-            for turn_id, revision_id in self.db.execute(
-                select(ChatContextSelection.turn_id, ChatContextSelection.revision_id).where(
-                    ChatContextSelection.conversation_id == conversation_id
-                )
-            )
-        }
-
-    def selection(self, turn_id: UUID) -> UUID | None:
-        row = self.db.get(ChatContextSelection, turn_id)
-        return row.revision_id if row is not None else None
+        applied = {turn: revision for turn, revision in rows}
+        return next(iter(applied.values()), conversation.context_revision_id), applied
 
     def add_selection(self, conversation_id: UUID, turn_id: UUID, revision_id: UUID) -> None:
         self.db.add(
@@ -116,61 +123,67 @@ class PostgresChat:
         row = self.db.get(ChatTurn, identity)
         return _turn(row) if row is not None else None
 
-    def turns(self, conversation_id: UUID, *, before: int | None = None) -> list[Turn]:
-        query = select(ChatTurn).where(ChatTurn.conversation_id == conversation_id)
-        if before is not None:
-            query = query.where(ChatTurn.number < before)
-        return [_turn(row) for row in self.db.scalars(query.order_by(ChatTurn.number))]
+    def progress(self, conversation_id: UUID, turn_id: UUID) -> TurnProgress | None:
+        row = self.db.execute(
+            select(
+                ChatTurn.id, ChatTurn.status, ChatTurn.stage, ChatTurn.calls, ChatTurn.updated_at,
+                ChatTurn.status.in_(["succeeded", "failed"]).label("terminal"),
+            ).where(ChatTurn.conversation_id == conversation_id, ChatTurn.id == turn_id)
+        ).one_or_none()
+        return TurnProgress.model_validate(row) if row else None
 
-    def latest_number(self, conversation_id: UUID) -> int:
-        return (
-            self.db.scalar(
-                select(func.max(ChatTurn.number)).where(ChatTurn.conversation_id == conversation_id)
-            )
-            or 0
+    def turns(self, conversation_id: UUID) -> list[Turn]:
+        query = select(ChatTurn).where(ChatTurn.conversation_id == conversation_id).order_by(ChatTurn.number)
+        return [_turn(row) for row in self.db.scalars(query)]
+
+    def history(self, conversation_id: UUID, *, before: int) -> list[dict[str, Any]]:
+        query = (
+            select(ChatTurn.number, ChatTurn.text, ChatTurn.reply["text"].astext, ChatTurn.status)
+            .where(ChatTurn.conversation_id == conversation_id, ChatTurn.number < before)
+            .order_by(ChatTurn.number)
         )
+        return [
+            {"turn": number, "user": user, "assistant": {"text": reply} if reply else None, "status": status}
+            for number, user, reply, status in self.db.execute(query)
+        ]
 
-    def has_active_turn(self, conversation_id: UUID) -> bool:
-        return (
-            self.db.scalar(
-                select(ChatTurn.id)
-                .where(
-                    ChatTurn.conversation_id == conversation_id, ChatTurn.status.in_(["queued", "running"])
-                )
-                .limit(1)
-            )
-            is not None
+    def transcript_usage(self, conversation_id: UUID) -> TranscriptUsage:
+        latest, active, characters = self.db.execute(
+            select(
+                func.max(ChatTurn.number),
+                func.bool_or(ChatTurn.status.in_(["queued", "running"])),
+                func.sum(func.length(ChatTurn.text) + func.coalesce(func.length(ChatTurn.reply["text"].astext), 0)),
+            ).where(ChatTurn.conversation_id == conversation_id)
+        ).one()
+        return TranscriptUsage(latest or 0, active or False, characters or 0)
+
+    def add_turn(self, submission: TurnSubmission, job_id: int) -> None:
+        self.db.add(ChatTurn(**vars(submission), job_id=job_id))
+
+    def retry_turn(self, identity: UUID, job_id: int) -> None:
+        self.db.execute(
+            update(ChatTurn).where(ChatTurn.id == identity)
+            .values(job_id=job_id, status="queued", error=None, updated_at=now())
         )
-
-    def add_turn(self, submission: TurnSubmission) -> None:
-        self.db.add(ChatTurn(**asdict(submission)))
-        self.db.flush()
-
-    def set_delivery(self, identity: UUID, job_id: int, *, retry: bool = False) -> None:
-        row = self._required_turn(identity)
-        if retry:
-            row.status, row.error, row.updated_at = "queued", None, now()
-        row.job_id = job_id
-
-    def _artifact_row(self, conversation_id: UUID, identity: UUID) -> ChatArtifact | None:
-        return self.db.scalar(
-            select(ChatArtifact)
-            .join(ChatTurn)
-            .where(ChatArtifact.id == identity, ChatTurn.conversation_id == conversation_id)
-        )
-
-    def artifact(self, conversation_id: UUID, identity: UUID) -> Artifact | None:
-        row = self._artifact_row(conversation_id, identity)
-        return _artifact(row) if row is not None else None
 
     def artifact_manifest(self, conversation_id: UUID, identity: UUID) -> dict[str, object] | None:
-        row = self._artifact_row(conversation_id, identity)
-        return deepcopy(row.files) if row is not None else None
+        return self.db.scalar(
+            select(ChatArtifact.files).join(ChatTurn)
+            .where(ChatArtifact.id == identity, ChatTurn.conversation_id == conversation_id, ChatTurn.status == "succeeded")
+        )
 
-    def artifacts(self, conversation_id: UUID, *, before: int | None = None) -> list[Artifact]:
-        query = select(ChatArtifact).join(ChatTurn).where(ChatTurn.conversation_id == conversation_id)
+    def artifacts(
+        self, conversation_id: UUID, *, before: int | None = None, identities: list[UUID] | None = None
+    ) -> list[Artifact]:
+        if identities == []:
+            return []
+        query = select(ChatArtifact).join(ChatTurn).where(
+            ChatTurn.conversation_id == conversation_id, ChatTurn.status == "succeeded",
+        )
         if before is not None:
             query = query.where(ChatTurn.number < before)
+        if identities is not None:
+            query = query.where(ChatArtifact.id.in_(identities))
         return [_artifact(row) for row in self.db.scalars(query.order_by(ChatTurn.number))]
 
     def commit(self) -> None:
@@ -178,23 +191,14 @@ class PostgresChat:
 
     @contextmanager
     def claim(self, identity: UUID) -> Iterator[Turn | None]:
-        key = int.from_bytes(identity.bytes[:8], "big", signed=True)
-        bind = self.db.get_bind()
-        assert isinstance(bind, Engine)
-        with bind.connect().execution_options(isolation_level="AUTOCOMMIT") as guard:
-            if not guard.scalar(text("SELECT pg_try_advisory_lock(:key)"), {"key": key}):
+        with try_worker_lock(self.db, identity) as acquired:
+            row = self.db.get(ChatTurn, identity) if acquired else None
+            if row is None or row.status in {"succeeded", "failed"}:
                 yield None
                 return
-            try:
-                row = self.db.get(ChatTurn, identity)
-                if row is None or row.status in {"succeeded", "failed"}:
-                    yield None
-                    return
-                row.status, row.error, row.updated_at = "running", None, now()
-                self.db.commit()
-                yield _turn(row)
-            finally:
-                guard.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": key})
+            row.status, row.error, row.updated_at = "running", None, now()
+            self.db.commit()
+            yield _turn(row)
 
     def _required_turn(self, identity: UUID) -> ChatTurn:
         row = self.db.get(ChatTurn, identity)
@@ -257,15 +261,14 @@ class PostgresChat:
                 row.stage = "rejected"
             self.db.commit()
 
-    def mark_failed_deliveries(self, job_ids: list[int]) -> None:
-        if job_ids:
-            self.db.execute(
-                update(ChatTurn)
-                .where(ChatTurn.job_id.in_(job_ids), ChatTurn.status.in_(["queued", "running"]))
-                .values(
-                    status="failed",
-                    error="The worker delivery failed. Retry this turn to continue its saved work.",
-                    updated_at=now(),
-                )
+    def mark_failed_deliveries(self, job_ids: Select[int]) -> None:
+        self.db.execute(
+            update(ChatTurn)
+            .where(ChatTurn.job_id.in_(job_ids), ChatTurn.status.in_(["queued", "running"]))
+            .values(
+                status="failed",
+                error="The worker delivery failed. Retry this turn to continue its saved work.",
+                updated_at=now(),
             )
-            self.db.commit()
+        )
+        self.db.commit()

@@ -322,6 +322,19 @@ def select_anchored_periods(policy, table):
     }
 
 
+def global_failure(checks, observed):
+    return any(not checks[key].get("partial_release") and failed_gate(checks[key], value)
+               for key, value in observed.items() if key in checks)
+
+
+def withheld_ids(policy, checks, observed):
+    if global_failure(checks, observed):
+        return {spec["id"] for spec in policy["results"]}
+    return {identity for key, value in observed.items()
+            if key in checks and failed_gate(checks[key], value)
+            for identity in checks[key]["partial_release"]["withhold"]}
+
+
 def run_policy(module, policy, table):
     source_rows = len(table)
     table, failure = select_anchored_periods(policy, table)
@@ -337,8 +350,11 @@ def run_policy(module, policy, table):
     consumed = {item["reference"] for step in policy["steps"] for item in step["inputs"]}
     consumed.update(spec["output_id"] for spec in policy["results"])
     observed = {}
-    blocked = False
+    blocked = set()
     for step in ordered_steps(policy["steps"]):
+        if blocked.intersection(step["depends_on"]):
+            blocked.add(step["id"])
+            continue
         assigned_checks = {key for key, check in checks.items() if check["step_id"] == step["id"]}
         inputs = {item["name"]: step_argument(item, values) for item in step["inputs"]}
         parameters = {item["name"]: item["value"] for item in step["method"]["parameters"]}
@@ -372,15 +388,18 @@ def run_policy(module, policy, table):
         for key, returned_check in resolved.items():
             outcome = check_receipt(checks[key], returned_check)
             observed[key] = outcome
-            blocked |= failed_gate(checks[key], outcome)
+            if failed_gate(checks[key], outcome):
+                blocked.add(step["id"])
         if resolved.keys() != assigned_checks and not any(
             observed[key]["status"] != "missing" and failed_gate(checks[key], observed[key])
             for key in resolved
         ):
             raise ContractFailure(f"Step {step['id']} must return these check IDs: {', '.join(sorted(assigned_checks))}.")
-        if blocked:
+        if step["id"] in blocked:
             withhold_diagnostics_after_data_failure([checks[key] for key in assigned_checks], observed)
-            break  # Remaining checks are unevaluated after an observed blocking failure.
+            if global_failure(checks, observed):
+                break
+            continue
         output_ids = {output["id"] for output in step["outputs"]}
         if isinstance(outputs, dict):
             outputs.update({output: observed[check] for output, check in output_bindings.items()})
@@ -404,10 +423,11 @@ def run_policy(module, policy, table):
                 )
         values.update(outputs)
     results = {}
-    if not blocked:
-        for spec in policy["results"]:
+    withheld = withheld_ids(policy, checks, observed)
+    for spec in policy["results"]:
+        if spec["id"] not in withheld:
             results[spec["id"]] = result_cells(spec, values[spec["output_id"]])
-        check_finite_results(policy, results)
+    check_finite_results(policy, results)
     return {
         "source_rows": source_rows,
         "results": results,
@@ -440,10 +460,12 @@ def run_reference(module, policy, table):
         raise ContractFailure("The reference must return only its aggregate results and checks.")
     checks = result["checks"]
     if isinstance(checks, dict):
-        blocked = False
+        blocked = set()
+        stop = False
         for step in ordered_steps(policy["steps"]):
             assigned = [check for check in policy["checks"] if check["step_id"] == step["id"] and check["id"] in checks]
-            if blocked:
+            if stop or blocked.intersection(step["depends_on"]):
+                blocked.add(step["id"])
                 for check in assigned:
                     checks[check["id"]] = {"status": "missing"}
                 continue
@@ -451,11 +473,15 @@ def run_reference(module, policy, table):
                 observed = check_receipt(check, checks[check["id"]])
                 checks[check["id"]] = observed
                 if failed_gate(check, observed):
-                    blocked = True
-            if blocked:
+                    blocked.add(step["id"])
+                    stop |= not check.get("partial_release")
+            if step["id"] in blocked:
                 withhold_diagnostics_after_data_failure(assigned, checks)
-                result["results"] = {}
-        if evaluate_checks is not None and not blocked:
+        specs = {c["id"]: c for c in policy["checks"]}
+        withheld = withheld_ids(policy, specs, checks)
+        if len(withheld) == len(policy["results"]):
+            result["results"] = {}
+        elif evaluate_checks is not None:
             result["results"] = module.evaluate_reference(table)
             if not isinstance(result["results"], dict):
                 raise ContractFailure("evaluate_reference must return a mapping keyed by ResultSpec.id.")
@@ -480,15 +506,6 @@ def program_error(error, *, subject="The program"):
     if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]{0,100}", name):
         return (f"{subject} raised {type(error).__name__} for {name}.{location} "
                 "Check the exact field or library API against the declared inputs and pinned environment.")
-    if type(error).__name__ == "InvalidParameterError":
-        message = re.match(
-            r"The '([A-Za-z_][A-Za-z0-9_]{0,63})' parameter of ([A-Za-z_][A-Za-z0-9_.]{0,100}) must be",
-            str(error),
-        )
-        if message:
-            parameter, estimator = message.groups()
-            return (f"{subject} raised InvalidParameterError for {estimator}.{parameter}.{location} "
-                    "Use the options supported by the pinned library.")
     return (f"{subject} raised {type(error).__name__}.{location} "
             "Review the declared input types and the operation's feasibility conditions.")
 
@@ -511,6 +528,8 @@ def main():
         result = {"contract_failure": str(error)}
     except Exception as error:
         result = {"contract_failure": program_error(error)}
+        if isinstance(error, ImportError):
+            result["import_unavailable"] = True
     try:
         output = json.dumps(result, allow_nan=False, default=numpy_scalar)
     except (ValueError, TypeError):

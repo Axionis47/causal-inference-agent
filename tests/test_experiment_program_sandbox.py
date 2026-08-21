@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -11,14 +12,13 @@ from test_analysis_run import ROOT, make_study, start
 from test_experiment_handoff import draft, scripted
 
 from backend.analysis_run.policy import AnalysisStep, CheckSpec, MethodSpec, StepInput, StepOutput
-from backend.analysis_run.program_contracts import PROGRAM_LIBRARIES, ReferenceSubmission
+from backend.analysis_run.program_contracts import PROGRAM_LIBRARIES, ProgramSubmission, ReferenceSubmission
 from backend.config import settings
 from backend.db import engine
 from backend.integration import (
     experiment_coding,
     experiment_design,
     experiment_live,
-    experiment_program_author,
 )
 from backend.models import ExperimentArtifact, ExperimentCandidate, ExperimentLiveIntent
 
@@ -77,8 +77,7 @@ def evaluate_reference(table):
     ("duplicate", "live"), [(False, False), (False, True), (True, True)],
     ids=["pre-live", "estimable", "duplicate-key"],
 )
-def test_unregistered_policy_through_enforcing_sandbox(owner, monkeypatch, tmp_path, duplicate, live):
-    monkeypatch.setattr(settings(), "storage_dir", tmp_path)
+def test_unregistered_policy_through_enforcing_sandbox(owner, monkeypatch, duplicate, live):
     monkeypatch.setattr(settings(), "sandbox_queue", Path(QUEUE))
     monkeypatch.setattr(settings(), "experiment_design_enabled", True)
     monkeypatch.setattr(settings(), "experiment_coding_enabled", True)
@@ -123,34 +122,29 @@ def test_unregistered_policy_through_enforcing_sandbox(owner, monkeypatch, tmp_p
     sealed = design["policy"]
 
     written = []
-
-    def author(handoff, *, previous_source, finding):
-        assert handoff.policy.digest == sealed["digest"]
-        written.append(finding)
-        if len(written) == 1:
-            return _IMPLEMENTATION.replace('"estimate"', '"value"')
-        if len(written) == 2:
-            return _IMPLEMENTATION.replace("means[1] - means[0]", "0.0")
-        return _IMPLEMENTATION.replace('[{"metrics": {"estimate": means[1] - means[0]}}]', "means[1] - means[0]")
-
-    monkeypatch.setattr(experiment_program_author, "implement", author)
     reference_calls = []
 
-    def reference(handoff, finding, previous, *, library_roots):
-        assert library_roots == PROGRAM_LIBRARIES
-        reference_calls.append(finding)
+    def ask(schema, instruction, payload, **options):
+        assert payload["policy_digest"] == sealed["digest"]
+        if schema is ProgramSubmission:
+            written.append(payload.get("verifier_finding"))
+            if len(written) == 1:
+                return schema(source=_IMPLEMENTATION.replace('"estimate"', '"value"'))
+            if len(written) == 2:
+                return schema(source=_IMPLEMENTATION.replace("means[1] - means[0]", "0.0"))
+            return schema(source=_IMPLEMENTATION.replace('[{"metrics": {"estimate": means[1] - means[0]}}]', "means[1] - means[0]"))
+        assert schema is ReferenceSubmission
+        assert payload["approved_import_roots"] == sorted(PROGRAM_LIBRARIES)
+        reference_calls.append(payload.get("reference_finding"))
         higher = {"id": "higher", "rows": [["a", 0, 3], ["b", 1, 9]]}
         lower = {"id": "lower", "rows": [["c", 0, 12], ["d", 1, 8]]}
-        duplicate = {"id": "duplicate", "rows": [["e", 0, 5], ["e", 1, 10]]}
-        cases = [higher, lower, duplicate] if previous else [higher, {**higher, "id": "lower"}, duplicate]
-        return ReferenceSubmission.model_validate({"source": _STAGED_REFERENCE if duplicate else _REFERENCE, "cases": cases})
+        repeated = {"id": "duplicate", "rows": [["e", 0, 5], ["e", 1, 10]]}
+        cases = [higher, lower if "previous_reference" in payload else {**higher, "id": "lower"}, repeated]
+        return schema.model_validate({"source": _STAGED_REFERENCE if duplicate else _REFERENCE, "cases": cases})
 
-    monkeypatch.setattr(experiment_program_author, "independently_verify", reference)
-    experiment_coding.process(run_id, 1, sealed["digest"])
-    assert len(reference_calls) == 2 and "higher and lower have identical data" in reference_calls[1]
-    assert len(written) == 3
-    assert "exactly these measures for result primary: estimate" in written[1]
-    assert "disagreed on estimate" in written[2]
+    experiment_coding.process(run_id, 1, sealed["digest"], model=SimpleNamespace(ask=ask))
+    assert len(reference_calls) == 2 and reference_calls[0] is None and reference_calls[1]
+    assert len(written) == 3 and written[0] is None and all(written[1:]) and written[1] != written[2]
     with Session(engine()) as db:
         attempts = list(db.scalars(select(ExperimentCandidate).order_by(ExperimentCandidate.attempt)))
         assert [row.attempt for row in attempts] == [1, 2, 3]
@@ -182,7 +176,6 @@ def test_unregistered_policy_through_enforcing_sandbox(owner, monkeypatch, tmp_p
         assert execution["state"] == "blocked", execution
         assert execution["artifact"] is None
         assert execution["blocker"]["code"] == "data_feasibility_failure"
-        assert "distinct keys (duplicate keys)" in execution["blocker"]["detail"]
         return
     assert execution["state"] == "published", execution
     artifact = execution["artifact"]

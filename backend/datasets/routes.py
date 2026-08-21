@@ -19,7 +19,7 @@ def router(dataset_library: Callable[..., DatasetLibrary]) -> APIRouter:
     routes = APIRouter(prefix="/api/datasets", tags=["datasets"])
     Library = Annotated[DatasetLibrary, Depends(dataset_library)]
 
-    @routes.get("", response_model=DatasetList)
+    @routes.get("")
     def list_datasets(
         library: Library,
         user: Principal,
@@ -29,7 +29,7 @@ def router(dataset_library: Callable[..., DatasetLibrary]) -> APIRouter:
     ) -> DatasetList:
         return library.list(user.id, page, page_size, search)
 
-    @routes.post("", response_model=DatasetView, status_code=201)
+    @routes.post("", status_code=201)
     def upload_dataset(
         library: Library,
         user: Principal,
@@ -43,11 +43,11 @@ def router(dataset_library: Callable[..., DatasetLibrary]) -> APIRouter:
         finally:
             file.file.close()
 
-    @routes.get("/{dataset_id}", response_model=DatasetView)
+    @routes.get("/{dataset_id}")
     def get_dataset(dataset_id: UUID, library: Library, user: Principal) -> DatasetView:
         return library.get(user.id, dataset_id)
 
-    @routes.get("/{dataset_id}/preview", response_model=Preview)
+    @routes.get("/{dataset_id}/preview")
     def get_preview(
         dataset_id: UUID, library: Library, user: Principal, page: Page = 1, page_size: PageSize = 25
     ) -> Preview:

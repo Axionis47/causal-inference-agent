@@ -1,8 +1,10 @@
 """Bind generated source and independent synthetic evidence to an immutable Coding attempt."""
 
+import re
 from datetime import UTC, datetime
 from uuid import UUID, uuid5
 
+from backend.analysis_run import coding_author
 from backend.analysis_run.coding_contracts import (
     CodingCandidate,
     CodingPlan,
@@ -11,7 +13,8 @@ from backend.analysis_run.coding_contracts import (
     VerificationReceipt,
 )
 from backend.analysis_run.contracts import canonical_bytes, fingerprint
-from backend.analysis_run.design_contracts import CodingHandoff
+from backend.analysis_run.design_contracts import CodingEnvironment, CodingHandoff
+from backend.analysis_run.model import AnalysisModel
 from backend.analysis_run.program_contracts import (
     PROGRAM_LIBRARIES,
     ProgramInvalid,
@@ -21,14 +24,43 @@ from backend.analysis_run.program_contracts import (
 )
 from backend.analysis_run.program_inputs import BoundTable
 from backend.execution import runner
-from backend.integration import experiment_program_author, experiment_program_runtime
-from backend.integration.experiment_coding_runtime import CandidateChanged, RuntimeUnavailable, _runtime_hash
+from backend.integration import experiment_program_runtime
 from backend.storage import files
 
-_UNAVAILABLE_IMPORT = ("raised ImportError for", "raised ModuleNotFoundError for")
 _NUMERICAL_PRIMITIVES = PROGRAM_LIBRARIES - {"formulaic", "patsy", "sklearn", "statsmodels"}
 
 MAX_IMPLEMENTATIONS = 3
+
+
+class CandidateChanged(ValueError):
+    """A saved candidate or its binding differs from the verifier's exact reopening."""
+
+
+class RuntimeUnavailable(RuntimeError):
+    """The isolated runtime could not complete this delivery."""
+
+
+def _package_name(raw: str) -> str:
+    return re.sub(r"[-_.]+", "-", raw.lower())
+
+
+def _runtime_hash(environment: CodingEnvironment) -> str:
+    try:
+        health = runner.ready()
+        runtime = health["runtime"]
+        installed = {_package_name(item["name"]): item["version"] for item in runtime["packages"]}
+        runtime_hash: str = health["runtime_hash"]
+        if not runtime["python"].startswith(f"{environment.python}.") or any(
+            installed.get(_package_name(name)) != version for name, version in environment.packages.items()
+        ):
+            raise RuntimeUnavailable("The isolated Coding runtime differs from the fixed Python and package lock.")
+    except (KeyError, OSError, TypeError, AttributeError) as error:
+        raise RuntimeUnavailable("The isolated Coding runtime did not attest the fixed package lock.") from error
+    except RuntimeError as error:
+        if isinstance(error, RuntimeUnavailable):
+            raise
+        raise RuntimeUnavailable("The isolated Coding runtime is unavailable.") from error
+    return runtime_hash
 
 
 class VerifierUnavailable(ValueError):
@@ -54,8 +86,6 @@ def _source_key(candidate: CodingCandidate) -> str:
 
 
 def read_source(candidate: CodingCandidate) -> str:
-    if candidate.program_sha256 is None:
-        raise CandidateChanged("The Coding candidate has no bound implementation bytes.")
     try:
         return files().read(_source_key(candidate), candidate.program_sha256).decode()
     except (OSError, UnicodeError) as error:
@@ -63,26 +93,23 @@ def read_source(candidate: CodingCandidate) -> str:
 
 
 def read_driver(candidate: CodingCandidate) -> str:
-    if candidate.driver_sha256 is None:
-        return experiment_program_runtime.driver_source()
     try:
         return files().read(f"experiment-programs/{candidate.id}/driver.py", candidate.driver_sha256).decode()
     except (OSError, UnicodeError) as error:
         raise CandidateChanged("The original execution driver failed its saved digest or could not be read.") from error
 
 
-def _identity(handoff: CodingHandoff, program_sha256: str, driver_sha256: str | None) -> UUID:
-    suffix = f":{driver_sha256}" if driver_sha256 else ""
-    return uuid5(handoff.policy.snapshot.run_id, f"{handoff.policy.digest}:{program_sha256}{suffix}")
+def _identity(handoff: CodingHandoff, program_sha256: str, driver_sha256: str) -> UUID:
+    return uuid5(handoff.policy.snapshot.run_id, f"{handoff.policy.digest}:{program_sha256}:{driver_sha256}")
 
 
 def author(
-    handoff: CodingHandoff, *, previous: CodingCandidate | None = None, finding: str | None = None,
+    handoff: CodingHandoff, *, model: AnalysisModel, previous: CodingCandidate | None = None, finding: str | None = None,
 ) -> CodingCandidate:
     plan = make_plan(handoff)
     plan_sha256 = fingerprint(plan.model_dump(mode="json"))
     prior = read_source(previous) if previous else None
-    source = experiment_program_author.implement(handoff, previous_source=prior, finding=finding)
+    source = coding_author.implement(handoff, model=model, previous_source=prior, finding=finding)
     code = source.encode()
     program_sha256 = runner.digest(code)
     driver = read_driver(previous) if previous is not None else experiment_program_runtime.driver_source()
@@ -102,7 +129,7 @@ def author(
 
 
 def bind(
-    handoff: CodingHandoff, candidate: CodingCandidate, *, require_current_driver: bool = False,
+    handoff: CodingHandoff, candidate: CodingCandidate,
 ) -> tuple[str, str]:
     plan_sha256 = fingerprint(make_plan(handoff).model_dump(mode="json"))
     source = read_source(candidate)
@@ -112,20 +139,19 @@ def bind(
         or candidate.requirements_sha256 != handoff.environment.requirements_sha256
         or candidate.plan_sha256 != plan_sha256
         or fingerprint(candidate.plan.model_dump(mode="json")) != plan_sha256
-        or candidate.program_sha256 is None
         or candidate.dispatch_sha256 != experiment_program_runtime.dispatch_digest(
             candidate.program_sha256, plan_sha256, runner.digest(driver.encode()),
         )
         or candidate.id != _identity(handoff, candidate.program_sha256, candidate.driver_sha256)
     ):
         raise CandidateChanged("The implementation, typed plan, driver, or fixed library lock changed.")
-    if require_current_driver and driver != experiment_program_runtime.driver_source():
+    if driver != experiment_program_runtime.driver_source():
         raise CandidateChanged("The saved execution driver differs from the current independent verification profile.")
     return source, driver
 
 
 def _qualified_reference(
-    handoff: CodingHandoff, suite_id: UUID, runtime_sha256: str, driver: str,
+    handoff: CodingHandoff, suite_id: UUID, runtime_sha256: str, driver: str, *, model: AnalysisModel,
 ) -> tuple[str, dict[str, BoundTable], dict[str, ProgramResult]]:
     scope = f"experiment-programs/{suite_id}"
     policy = handoff.policy.scientific_policy
@@ -135,25 +161,15 @@ def _qualified_reference(
         return submission.source, *experiment_program_runtime.oracle_suite(
             suite_id, policy, submission.source, runtime_sha256, driver=driver, cases=submission.cases,
         )
-    historical = files().path(f"{scope}/oracle.py")
-    if historical.exists():
-        oracle = historical.read_text()
-        return oracle, *experiment_program_runtime.oracle_suite(suite_id, policy, oracle, runtime_sha256, driver=driver)
-    findings: list[str] = []
+    findings: list[ProgramInvalid] = []
+    roots = PROGRAM_LIBRARIES
     previous = None
     for attempt in range(1, 4):
-        roots = (
-            _NUMERICAL_PRIMITIVES
-            if any(marker in finding for marker in _UNAVAILABLE_IMPORT for finding in findings)
-            else PROGRAM_LIBRARIES
-        )
         key = f"{scope}/reference-{attempt}.json"
         path = files().path(key)
         submission = (
             ReferenceSubmission.model_validate_json(path.read_bytes()) if path.exists()
-            else experiment_program_author.independently_verify(
-                handoff, "\n".join(reversed(findings)) or None, previous, library_roots=roots,
-            )
+            else coding_author.independently_verify(handoff, findings, previous, model=model, library_roots=roots)
         )
         serialized = canonical_bytes(submission.model_dump(mode="json"))
         files().put(key, serialized)
@@ -163,23 +179,25 @@ def _qualified_reference(
                 suite_id, policy, submission.source, runtime_sha256, driver=driver, cases=submission.cases,
             )
         except ProgramInvalid as error:
-            findings.append(str(error))
+            if error.reason == "runtime_import":
+                roots = _NUMERICAL_PRIMITIVES
+            findings.append(error)
             previous = submission
         else:
             files().put(f"{scope}/oracle.json", serialized)
             return submission.source, tables, expected
-    raise VerifierUnavailable("The independent reference could not produce a qualifying synthetic suite. " + findings[-1])
+    raise VerifierUnavailable(f"The independent reference could not produce a qualifying synthetic suite. {findings[-1]}")
 
 
-def verify(handoff: CodingHandoff, candidate: CodingCandidate) -> VerificationReceipt:
-    source, driver = bind(handoff, candidate, require_current_driver=True)
+def verify(handoff: CodingHandoff, candidate: CodingCandidate, *, model: AnalysisModel) -> VerificationReceipt:
+    source, driver = bind(handoff, candidate)
     runtime_sha256 = _runtime_hash(handoff.environment)
     policy = handoff.policy.scientific_policy
     run_id = handoff.policy.snapshot.run_id
     profile = experiment_program_runtime.verification_profile()
     suite_id = uuid5(run_id, f"independent-oracle:{handoff.policy.digest}:{profile.id}:{profile.gate_sha256}")
     try:
-        oracle, tables, expected = _qualified_reference(handoff, suite_id, runtime_sha256, driver)
+        oracle, tables, expected = _qualified_reference(handoff, suite_id, runtime_sha256, driver, model=model)
     except ProgramInvalid as error:
         raise VerifierUnavailable(str(error)) from error
     except (OSError, RuntimeError) as error:

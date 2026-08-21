@@ -3,23 +3,23 @@
 from dataclasses import asdict, fields
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import Subquery, func, select
 from sqlalchemy.orm import Session
 
 from backend.analysis_run.contracts import DESIGN_SCOPES, LIVE_SCOPE, RunEvent, RunSummary
 from backend.analysis_run.design_contracts import DesignCheckpoint
 from backend.analysis_run.ports import (
     ContextRef,
-    ConversationRef,
     DatasetRef,
     FrozenInputs,
     RunNotFound,
     RunRecord,
     SourceRef,
 )
-from backend.chat.ports import ChatNotFound, ConversationScope
+from backend.chat.ports import ChatNotFound
 from backend.context.ports import ContextNotFound
-from backend.integration.context import context_library
+from backend.handoffs import ConversationScope, QuestionRevision
+from backend.integration.context import context_library, question_titles
 from backend.integration.datasets import dataset_reader
 from backend.integration.experiment_delivery import enqueue_design
 from backend.models import (
@@ -36,12 +36,23 @@ def _record(run: ExperimentRun | None) -> RunRecord | None:
     return RunRecord(**{field.name: getattr(run, field.name) for field in fields(RunRecord)})
 
 
+def run_titles() -> Subquery:
+    from backend.integration.chat import applied_titles
+
+    legacy, tasks = question_titles(), applied_titles()
+    return (
+        select(ExperimentRun.id, func.coalesce(tasks.c.title, legacy.c.title).label("title"))
+        .join(legacy, legacy.c.id == ExperimentRun.context_revision_id)
+        .outerjoin(tasks, tasks.c.id == ExperimentRun.question_id).subquery()
+    )
+
+
 class ExperimentTransaction:
     def __init__(self, db: Session, storage: LocalFiles) -> None:
         self.db = db
         self.storage = storage
 
-    def _scope(self, owner: UUID, identity: UUID, *, lock: bool = False) -> ConversationScope:
+    def conversation(self, owner: UUID, identity: UUID, *, lock: bool = False) -> ConversationScope:
         from backend.integration.chat import conversation_scope_reader
 
         try:
@@ -49,14 +60,10 @@ class ExperimentTransaction:
         except ChatNotFound:
             raise RunNotFound("Conversation not found.") from None
 
-    def conversation(self, owner: UUID, identity: UUID, *, lock: bool = False) -> ConversationRef:
-        scope = self._scope(owner, identity, lock=lock)
-        return ConversationRef(scope.id, scope.version_id)
+    def question(self, conversation: UUID, identity: UUID) -> QuestionRevision | None:
+        from backend.integration.chat import frozen_question
 
-    def applied(self, owner: UUID, conversation: ConversationRef) -> FrozenInputs | None:
-        scope = self._scope(owner, conversation.id)
-        revision = scope.context_revision_id
-        return None if revision is None else self.frozen(owner, scope.version_id, revision)
+        return frozen_question(self.db, conversation, identity)
 
     def frozen(self, owner: UUID, version_id: UUID, revision_id: UUID) -> FrozenInputs:
         version = dataset_reader(self.db).find_owned_version(owner, version_id)
@@ -73,12 +80,13 @@ class ExperimentTransaction:
             {source.id: SourceRef(source.id, source.title, source.sha256) for source in revision.sources.values()},
         )
 
-    def source_text(self, version_id: UUID, revision_id: UUID, source_id: UUID) -> str:
-        context = context_library(self.db, self.storage)
-        revision = context.revision(version_id, revision_id)
-        if str(source_id) not in revision.sources:
+    def source_text(self, inputs: FrozenInputs, source_id: UUID) -> str:
+        if source_id not in inputs.sources:
             raise OSError("Frozen evidence refers to a source outside its Context Pack.")
-        return context.source_text(version_id, source_id).text
+        source = context_library(self.db, self.storage).source_text(inputs.version.id, source_id)
+        if source.source.sha256 != inputs.sources[source_id].sha256:
+            raise OSError("Frozen evidence source does not match its pinned digest.")
+        return source.text
 
     def submission(self, owner: UUID, conversation_id: UUID, submission_id: UUID) -> RunRecord | None:
         return _record(self.db.scalar(select(ExperimentRun).where(

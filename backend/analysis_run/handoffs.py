@@ -1,6 +1,5 @@
 """Analysis-owned scientific seal and exact Coding read."""
 
-import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 
@@ -10,29 +9,29 @@ from backend.analysis_run.design_contracts import (
     DecisionProposal,
     DecisionRevision,
     DesignCheckpoint,
+    DesignDisposition,
     DesignView,
     HistoricalHandoff,
+    ImplementationReview,
     MaterialSubject,
     PolicyRecord,
     PolicySnapshot,
     SafeEvidence,
     SavedDecision,
+    ScientificChecks,
     ScientificObjection,
     ScientificReview,
 )
-from backend.analysis_run.design_evidence import ScopeReader
+from backend.analysis_run.design_evidence import Passage, ScopeReader
 from backend.analysis_run.design_ports import DesignConflict, DesignRepository
-from backend.analysis_run.policy import (
-    CALENDAR_LABEL,
-    PolicyRejected,
-    ScientificPolicy,
+from backend.analysis_run.policy import PolicyRejected, ScientificPolicy, policy_digest
+from backend.analysis_run.policy_bindings import (
     anchored_parameters,
-    expand_anchored_labels,
     frozen_claim_evidence,
-    policy_digest,
     unique,
-    validate_policy,
 )
+from backend.analysis_run.policy_support import validate_method_reporting
+from backend.analysis_run.policy_validation import validate_policy
 from backend.analysis_run.ports import FrozenInputs, RunNotFound, RunRecord
 
 
@@ -44,9 +43,10 @@ def decision_frontier(state: DesignCheckpoint) -> tuple[tuple[str, int], ...]:
     return tuple(sorted((decision.id, decision.revision) for decision in current_decisions(state).values()))
 
 
-def save_decisions(state: DesignCheckpoint, updates: list[DecisionProposal]) -> None:
-    """Advance an affected decision and exact dependants before they can be reused."""
+def decision_revisions(state: DesignCheckpoint, updates: list[DecisionProposal]) -> list[SavedDecision]:
+    """Prepare revisions without changing the checkpoint until evidence collection completes."""
     current = current_decisions(state)
+    revisions = []
     unique((proposal.id for proposal in updates), "Design decision")
     pending = {proposal.id: proposal for proposal in updates}
     revising = bool(state.open_decisions)
@@ -72,14 +72,12 @@ def save_decisions(state: DesignCheckpoint, updates: list[DecisionProposal]) -> 
             **proposal.model_dump(), revision=previous.revision + 1 if previous else 1, dependencies=dependencies,
         )
         current[next_id] = revision
-        state.decisions.append(revision)
-    state.open_decisions = []
-    state.open_effect_targets = []
-    require_current_decisions(state)
+        revisions.append(revision)
+    require_current_decisions(current)
+    return revisions
 
 
-def require_current_decisions(state: DesignCheckpoint) -> None:
-    current = current_decisions(state)
+def require_current_decisions(current: dict[str, SavedDecision]) -> None:
     for decision in current.values():
         if any(
             dependency.id not in current or current[dependency.id].revision != dependency.revision
@@ -95,12 +93,20 @@ def reopen(
     prior = dict(observed_frontier)
     targets = set(objection.decision_ids)
     evidence = state.evidence.get(objection.evidence_key)
-    if not targets <= current.keys() or evidence is None or evidence.masked:
+    # A late finding can invalidate a frozen procedure even when its text must
+    # stay private. It cannot supply evidence for a new scientific decision.
+    if not targets <= current.keys() or evidence is None or (evidence.masked and state.phase != "accepted"):
         raise PolicyRejected("A material objection needs delivered evidence and exact Design decisions.")
     effect_targets = unique(objection.effect_target_ids, "reopened effect target")
     state.objections.append(objection)
     if any(current[identity].revision != prior.get(identity) for identity in targets):
         return False
+    reopen_decisions(state, targets, effect_targets)
+    return True
+
+
+def reopen_decisions(state: DesignCheckpoint, targets: set[str], effect_targets: set[str]) -> None:
+    current = current_decisions(state)
     reopened = targets | set(state.open_decisions)
     while True:
         descendants = {
@@ -115,8 +121,8 @@ def reopen(
     state.active_policy_revision = None
     state.review_digest = None
     state.scientific_review = None
+    state.scientific_challenge = None
     state.phase = "reconsider"
-    return True
 
 
 def require_effect_target_scope(
@@ -146,8 +152,47 @@ def material_subjects(policy: ScientificPolicy) -> list[MaterialSubject]:
     ]
 
 
-def resolved_claim_evidence(policy: ScientificPolicy, evidence: set[str]) -> dict[str, list[str]]:
-    return frozen_claim_evidence(policy.claims, evidence)
+def review_obligations(policy: ScientificPolicy, columns: int) -> list[dict[str, str]]:
+    assignment = policy.data.units.assignment_structure
+    inferential = {result.effect_id for result in policy.results if result.inference is not None}
+    issues = []
+    for effect in policy.effects:
+        if effect.id in inferential:
+            issues.append({"effect_id": effect.id, "issue": "dependence"})
+        if effect.adjustment_support and len(policy.data.bindings) < columns:
+            issues.append({"effect_id": effect.id, "issue": "baseline_selection"})
+        if assignment and assignment.kind == "aggregate_time_series":
+            issues.append({"effect_id": effect.id, "issue": "recurring_variation"})
+    return issues
+
+
+def validate_resolutions(
+    policy: ScientificPolicy, obligations: list[dict[str, str]], checks: ScientificChecks,
+) -> None:
+    required = {(item["effect_id"], item["issue"]) for item in obligations}
+    resolved = {(item.effect_id, item.issue) for item in checks.scope_resolutions}
+    if required != resolved or len(resolved) != len(checks.scope_resolutions):
+        raise PolicyRejected("Resolve each required_scope_resolutions entry exactly once or raise a material objection.")
+    effects = {effect.id: effect for effect in policy.effects}
+    steps = {step.id: step for step in policy.steps}
+    conditional = {claim.id for claim in policy.claims if claim.basis == "conditional_assumption"}
+    for item in checks.scope_resolutions:
+        effect = effects[item.effect_id]
+        if not all(value.strip() for value in (item.procedure, item.justification)):
+            raise PolicyRejected("Give a procedure and its scientific justification.")
+        if item.resolution == "conditional":
+            if item.claim_id not in conditional.intersection(steps[effect.primary_step].prerequisite_claims):
+                raise PolicyRejected("An omission needs an explicit conditional premise of this effect or a material objection.")
+            trajectory = effect.trajectory_support
+            if item.issue == "recurring_variation" and trajectory and item.claim_id == trajectory.contemporaneous_changes_claim:
+                raise PolicyRejected(
+                    "Recurring variation needs its own premise, distinct from concurrent changes. "
+                    "Object if the procedure and its prerequisites leave this issue open."
+                )
+        elif item.claim_id is not None and (
+            item.claim_id in conditional or item.claim_id not in steps[effect.primary_step].prerequisite_claims
+        ):
+            raise PolicyRejected("Cite only a prerequisite of this effect. Use conditional for an assumption.")
 
 
 def validate_material_review(policy: ScientificPolicy, review: ScientificReview, evidence: set[str]) -> None:
@@ -155,10 +200,16 @@ def validate_material_review(policy: ScientificPolicy, review: ScientificReview,
     reviewed = unique(((item.kind, item.id) for item in review.assessments), "material assessment")
     if review.action != "accept" or reviewed != expected:
         raise PolicyRejected("Acceptance needs one independent material assessment for each exact subject kind and ID.")
-    if review.needs_anchored_periods is not None and review.needs_anchored_periods != (policy.data.anchored_window is not None):
-        raise PolicyRejected("Relative or already-bound follow-up uses needs_anchored_periods false. A policy that needs fixed calendar periods must identify the intervention's anchored window before acceptance.")
+    window = policy.data.anchored_window
+    if review.needs_anchored_periods != (window is not None):
+        raise PolicyRejected("Calendar selection disagrees with the design. Object to the timing decision if it needs revision.")
+    if review.needs_anchored_roster != (window is not None and window.roster_period_parameter is not None):
+        raise PolicyRejected(
+            "A roster period selects members from one designated period. If this requirement conflicts "
+            "with the design, raise a material objection with the affected decision and evidence."
+        )
     claims = {item.id: item for item in policy.claims}
-    supported_claims = resolved_claim_evidence(policy, evidence)
+    supported_claims = frozen_claim_evidence(policy.claims, evidence)
     for item in review.assessments:
         label = f"Material assessment {item.kind}/{item.id}"
         if item.status == "unresolved" or not item.rationale.strip():
@@ -182,10 +233,7 @@ def validate_material_review(policy: ScientificPolicy, review: ScientificReview,
                 "Put a relevant offered handle in evidence_keys or a relevant evidence-backed policy claim ID in claim_ids. "
                 "When support depends on an explicit assumption, mark it conditional and cite that assumption's claim ID."
             )
-    window = policy.data.anchored_window
     if window is not None:
-        if review.needs_anchored_roster is not None and review.needs_anchored_roster != (window.roster_period_parameter is not None):
-            raise PolicyRejected("Resolve the fixed roster with an explicit source period or record the unsupported cohort as a limitation.")
         timing = next(item for item in review.assessments if item.kind == "timing")
         if window.claim_id not in timing.claim_ids or (
             claims[window.claim_id].basis == "conditional_assumption" and timing.status != "conditional"
@@ -197,28 +245,11 @@ def validate_temporal_evidence(policy: ScientificPolicy, evidence: dict[str, Saf
     window = policy.data.anchored_window
     if window is None:
         return
-    parameters = anchored_parameters(policy)
-    assert parameters is not None
-    periods, _ = parameters
-    years = {
-        match.group(1) for value in expand_anchored_labels(periods) if isinstance(value, str)
-        if (match := CALENDAR_LABEL.fullmatch(value)) is not None
-    }
-    if not years:
-        return
     claim = next(item for item in policy.claims if item.id == window.claim_id)
-    if claim.basis == "conditional_assumption":
-        documents = [claim.statement]
-    else:
-        offered = {key for key, record in evidence.items() if not record.masked and record.status == "reviewed"}
-        keys = claim.evidence_keys or frozen_claim_evidence(policy.claims, offered).get(claim.id, [])
-        documents = [
-            " ".join((record.value, record.qualifications, record.timing, record.conditions))
-            for key in keys if (record := evidence.get(key)) is not None
-            if not record.masked and record.status == "reviewed"
-        ]
-    if not any(years & set(re.findall(r"\b\d{4}\b", document)) for document in documents):
-        raise PolicyRejected("The anchored calendar window needs frozen timing evidence that identifies an actual year, or a conditional claim naming that year. Coverage and date format cannot supply the year.")
+    if claim.basis != "conditional_assumption":
+        reviewed = {key for key, item in evidence.items() if not item.masked and item.status == "reviewed"}
+        if not frozen_claim_evidence(policy.claims, reviewed).get(claim.id):
+            raise PolicyRejected("Trace the timing claim to reviewed evidence or declare its conditional basis.")
 
 
 def material_review_digest(
@@ -232,10 +263,33 @@ def closure_digest(state: DesignCheckpoint) -> str:
         "frontier": decision_frontier(state),
         "coverage": {key: value.model_dump(mode="json") for key, value in state.coverage.items()},
         "receipts": [receipt.model_dump(mode="json") for receipt in state.receipts],
+        **({"input_reviews": state.input_reviews} if state.input_reviews else {}),
         "review": state.review_digest,
+        **({"coding_reviews": [r.model_dump(mode="json") for r in state.coding_reviews]} if state.coding_reviews else {}),
         **({"scientific_challenge": state.scientific_challenge.model_dump(mode="json")}
            if state.scientific_challenge is not None else {}),
     })
+
+
+def validate_selection_rules(policy: ScientificPolicy, review: ImplementationReview) -> None:
+    expected = {step.id for step in policy.steps}
+    reviewed = unique((rule.step_id for rule in review.selection_rules), "selection rule")
+    if reviewed != expected or any(
+        rule.kind == "ambiguous" or not rule.procedure.strip() for rule in review.selection_rules
+    ):
+        raise PolicyRejected("Reconstruct each step selection rule exactly once or identify a gap.")
+
+
+def require_final_reviews(state: DesignCheckpoint, policy: ScientificPolicy, digest: str, columns: int) -> None:
+    if not state.scientific_challenge:
+        raise PolicyRejected("The scientific challenge is missing.")
+    validate_resolutions(policy, review_obligations(policy, columns), state.scientific_challenge.checks)
+    if not state.coding_reviews:
+        raise PolicyRejected("The draft needs an implementability review.")
+    latest = state.coding_reviews[-1]
+    if latest.review.gaps or latest.draft_sha256 != digest:
+        raise PolicyRejected("Coding must resolve every gap against this exact draft before freeze.")
+    validate_selection_rules(policy, latest.review)
 
 
 def validate_saved_execution_contract(
@@ -243,6 +297,11 @@ def validate_saved_execution_contract(
 ) -> None:
     policy = record.scientific_policy
     review = state.scientific_review
+    require_final_reviews(state, policy, record.digest, len(columns))
+    if record.coding_review != state.coding_reviews[-1] or record.digest != policy_digest(
+        policy, record.snapshot.selection_sha256, decision_frontier(state),
+    ):
+        raise PolicyRejected("The execution policy does not match its Coding review.")
     frontier = decision_frontier(state)
     if (
         state.phase != "accepted" or record.revision != state.active_policy_revision
@@ -252,7 +311,7 @@ def validate_saved_execution_contract(
     ):
         raise PolicyRejected("New execution requires the current independently reviewed Design seal.")
     evidence = {key for key, item in state.evidence.items() if not item.masked}
-    validate_policy(policy.model_copy(deep=True), columns, evidence, require_execution_contract=True)
+    validate_policy(policy, columns, evidence, require_execution_contract=True)
     validate_material_review(policy, review, evidence)
     validate_temporal_evidence(policy, state.evidence)
 
@@ -285,7 +344,14 @@ class Handoffs:
             raise DesignConflict("The Design is already closed with a disposition.")
         if finding.evidence_key not in state.evidence:
             ScopeReader(reader, state).collect(EvidenceQuery(mode="exact", keys=[finding.evidence_key]), "followup")
+        frozen = state.phase == "accepted"
         active = reopen(state, finding, observed_frontier)
+        if frozen and active:
+            state.phase = "stopped"
+            state.disposition = DesignDisposition(
+                kind="scientific_limitation", evidence_keys=[finding.evidence_key],
+                reason="A material finding invalidated the frozen procedure. Start a new analysis.",
+            )
         store.save(
             run, version, state,
             "Registered a material finding against the frozen Design." if active
@@ -310,8 +376,13 @@ class Handoffs:
                 return historic
         if observed_version != version or observed != state or state.phase != "seal":
             raise DesignConflict("The Design frontier changed before the policy could seal.")
-        if snapshot(run).context_sha256 != inputs.context_sha256 or inputs.column_roster_sha256 != run.column_roster_sha256:
+        if run.context_sha256 != inputs.context_sha256 or inputs.column_roster_sha256 != run.column_roster_sha256:
             raise DesignConflict("The accepted policy must pin the exact launch snapshot.")
+        if not Passage("question", "question", inputs.question).allowed(state):
+            raise PolicyRejected("The frozen question has no input clearance.")
+        allowed = {c.column_id for c in inputs.column_roster if Passage.column(c.column_id, c.name).allowed(state)}
+        if not {binding.column_id for binding in policy.data.bindings} <= allowed:
+            raise PolicyRejected("An analysis binding lacks an admitted column.")
         columns = {column.column_id for column in inputs.column_roster}
         if (
             set(state.coverage) != columns or state.inventory_cursor is not None
@@ -320,22 +391,27 @@ class Handoffs:
             raise PolicyRejected("The frozen column roster has unresolved or unreviewed members.")
         if state.open_decisions or state.open_effect_targets or state.pending_inquiry is not None or not state.review_digest:
             raise PolicyRejected("Material objections or the independent review remain open.")
-        require_current_decisions(state)
-        if not set(claim.id for claim in policy.claims) <= current_decisions(state).keys():
+        current = current_decisions(state)
+        require_current_decisions(current)
+        if not {claim.id for claim in policy.claims} <= current.keys():
             raise PolicyRejected("Every material scientific claim must have a current Design decision.")
         keys = {key for key, item in state.evidence.items() if not item.masked}
         if not set(state.required_evidence_keys) <= keys:
             raise PolicyRejected("A material frozen evidence scope is incomplete or withheld.")
         validate_policy(policy, columns, keys, require_execution_contract=True)
+        validate_method_reporting(policy)
         frontier = decision_frontier(state)
         review = state.scientific_review
         if review is None or state.review_digest != material_review_digest(policy, review, frontier):
             raise PolicyRejected("The exact policy and current decisions need a recorded independent material review.")
         validate_material_review(policy, review, keys)
         validate_temporal_evidence(policy, state.evidence)
+        digest = policy_digest(policy, run.selection_sha256, frontier)
+        require_final_reviews(state, policy, digest, len(columns))
         record = PolicyRecord(
+            coding_review=state.coding_reviews[-1],
             revision=max((item.revision for item in store.policies(run.id)), default=0) + 1,
-            digest=policy_digest(policy, run.selection_sha256, frontier),
+            digest=digest,
             snapshot=snapshot(run),
             scientific_policy=policy,
             decision_frontier=[DecisionRevision(id=key, revision=revision) for key, revision in frontier],
@@ -352,7 +428,7 @@ class Handoffs:
         current = store.checkpoint(run.id)
         if current is None:
             return DesignView(
-                state="evidence_only", coverage=Coverage(total=run.column_count),
+                state="evidence_only", phase=None, coverage=Coverage(total=run.column_count),
                 policy=None, disposition=None, history=[],
             )
         version, state = current
@@ -362,10 +438,13 @@ class Handoffs:
         disposition = None if record else state.disposition
         return DesignView(
             state="policy_accepted" if record else "disposition" if disposition else "designing" if version else "queued",
+            phase=state.phase,
             coverage=Coverage(reviewed=len(state.coverage), total=run.column_count),
             policy=record,
             disposition=disposition,
-            history=store.policies(run.id),
+            history=store.policies(run.id, revision),
+            decisions=state.decisions, objections=state.objections, coding_reviews=state.coding_reviews,
+            scientific_challenge=state.scientific_challenge,
         )
 
     def historical(self, store: DesignRepository, run: RunRecord, revision: int) -> HistoricalHandoff:
@@ -387,4 +466,8 @@ class Handoffs:
         view = self.historical(store, run, expected_revision)
         if not view.is_current or view.policy.digest != expected_digest or view.policy.snapshot != snapshot(run):
             raise DesignConflict("The requested policy does not match the current Coding handoff.")
+        if not view.policy.coding_review or view.policy.coding_review.review.gaps or (
+            view.policy.coding_review.draft_sha256 != expected_digest
+        ):
+            raise DesignConflict("This historical procedure requires a new reviewed analysis.")
         return view.policy

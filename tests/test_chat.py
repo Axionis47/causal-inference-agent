@@ -6,7 +6,6 @@ from uuid import UUID, uuid4, uuid5
 
 import pytest
 from conftest import PASSWORD
-from model_double import model_double
 from sqlalchemy import event, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -26,11 +25,6 @@ from backend.responses import Reply
 from backend.storage import files
 
 
-@pytest.fixture(autouse=True)
-def storage(isolated, tmp_path, monkeypatch):
-    monkeypatch.setattr(settings(), "storage_dir", tmp_path)
-
-
 def create(owner):
     data = owner.post(
         "/api/datasets",
@@ -46,21 +40,26 @@ def create(owner):
 
 
 def send(
-    owner, identity, text="Remember that my question concerns the score column.", expected=0, submission=None
+    owner, identity, text="Remember that my question concerns the score column.", expected=0, submission=None, **attachments
 ):
     return owner.post(
         f"/api/conversations/{identity}/turns",
-        json={"submission_id": submission or str(uuid4()), "expected_turn": expected, "text": text},
+        json={"submission_id": submission or str(uuid4()), "expected_turn": expected, "text": text, **attachments},
     )
 
 
-def scripted(schema, system, payload, model, **kwargs):
-    if schema is Interpretation:
-        return Interpretation()
-    assert schema is Reply
-    return Reply(
-        text="The saved question concerns score. This discussion does not establish a causal effect."
-    )
+def complete(owner, chat, monkeypatch, reply):
+    """Deliver the first discussion turn and reopen its persisted conversation."""
+    def infer(request):
+        if request.response_model is Interpretation:
+            return Interpretation()
+        assert request.response_model is Reply
+        return reply(request.payload)
+
+    monkeypatch.setattr(model_access, "structured", infer)
+    turn = send(owner, chat["id"]).raise_for_status().json()
+    run_chat_turn(UUID(turn["id"]))
+    return owner.get(f"/api/conversations/{chat['id']}").raise_for_status().json()
 
 
 def test_saved_multiturn_and_owner_isolation(owner, monkeypatch):
@@ -70,23 +69,33 @@ def test_saved_multiturn_and_owner_isolation(owner, monkeypatch):
     assert owner.post(base, json={**body, "title": "Changed"}).status_code == 409
     packets = []
 
-    def infer(*args, **kwargs):
-        packets.append(args[2])
-        return scripted(*args, **kwargs)
+    def infer(request):
+        packets.append(request.payload)
+        if request.response_model is Interpretation:
+            return Interpretation()
+        return Reply(text="The saved question concerns score.")
 
-    monkeypatch.setattr(model_access, "structured", model_double(infer))
-    first = send(owner, cid).json()
+    monkeypatch.setattr(model_access, "structured", infer)
+    first = send(owner, cid, "Remember my question concerns score one month after assignment.").json()
     run_chat_turn(UUID(first["id"]))
     response = send(owner, cid, "Which column did I ask about?", expected=1)
     assert response.status_code == 202, response.text
     run_chat_turn(UUID(response.json()["id"]))
     saved = owner.get(f"/api/conversations/{cid}").json()
     assert len(saved["turns"]) == 2 and all(t["status"] == "succeeded" for t in saved["turns"]), saved
+    assert not any(item["reference"] == "user.current" for item in packets[1]["numeric_evidence"].values())
     assert packets[-1]["history"][0]["user"] == first["text"]
     assert packets[-1]["history"][0]["assistant"]["text"] == saved["turns"][0]["reply"]["text"]
-    monkeypatch.setattr(model_access, "structured", model_double(lambda *a, **kw: pytest.fail("Reads cannot call a model")))
+    monkeypatch.setattr(model_access, "structured", lambda request: pytest.fail("Reads cannot call a model"))
     assert owner.get(f"/api/conversations/{cid}").json() == saved
+    progress = f"/api/conversations/{cid}/turns/{first['id']}/progress"
+    stream = owner.get(progress)
+    assert stream.headers["content-type"].startswith("text/event-stream")
+    snapshot = json.loads(stream.text.removeprefix("data: "))
+    assert snapshot.keys() == {"id", "status", "stage", "calls", "updated_at", "terminal"}
+    assert snapshot["id"] == first["id"] and snapshot["status"] == "succeeded" and snapshot["terminal"]
     owner.post("/api/auth/login", json={"email": "other@example.com", "password": PASSWORD})
+    assert owner.get(progress).status_code == 404
     assert owner.get(f"/api/conversations/{cid}").status_code == 404
     assert owner.get(base).status_code == 404
     assert send(owner, cid, expected=2).status_code == 404
@@ -104,43 +113,18 @@ def test_duplicate_conflicting_stale_and_concurrent_sends(owner):
     assert send(owner, cid, expected=1).status_code == 409
 
 
-def test_queue_failure_rolls_back_turn(owner, monkeypatch):
+def test_failed_commit_rolls_back_turn_and_delivery(owner, monkeypatch):
     _, _, chat = create(owner)
 
-    def fail(*args):
-        raise OSError("queue unavailable")
+    def fail(repository):
+        repository.db.flush()
+        raise OSError("commit unavailable")
 
-    monkeypatch.setattr(ProcrastinateChatQueue, "enqueue", fail)
+    monkeypatch.setattr(PostgresChat, "commit", fail)
     assert send(owner, chat["id"]).status_code == 503
     assert owner.get(f"/api/conversations/{chat['id']}").json()["turns"] == []
-
-
-def test_failed_turn_resumes_completed_model_work(owner, monkeypatch):
-    _, _, chat = create(owner)
-
-    def broken(schema, *args, **kwargs):
-        if schema is Reply:
-            raise RuntimeError("provider unavailable")
-        return Interpretation()
-
-    monkeypatch.setattr(model_access, "structured", model_double(broken))
-    first = send(owner, chat["id"]).json()
-    identity = UUID(first["id"])
-    run_chat_turn(identity)
-    saved = owner.get(f"/api/conversations/{chat['id']}").json()["turns"][0]
-    assert saved["status"] == "failed" and saved["calls"] == 2
-
-    def recovered(schema, *args, **kwargs):
-        assert schema is Reply, "A saved interpretation should not be repeated"
-        return Reply(text="Recovered reply.")
-
-    monkeypatch.setattr(model_access, "structured", model_double(recovered))
-    assert owner.post(f"/api/conversations/{chat['id']}/turns/{identity}/retry", json={}).status_code == 202
-    run_chat_turn(identity)
-    result = owner.get(f"/api/conversations/{chat['id']}").json()["turns"][0]
-    assert result["status"] == "succeeded" and result["calls"] == 3
-    run_chat_turn(identity)
-    assert owner.get(f"/api/conversations/{chat['id']}").json()["turns"][0] == result
+    with Session(engine()) as db:
+        assert db.scalar(text("SELECT count(*) FROM procrastinate_jobs WHERE task_name = 'chat.respond'")) == 0
 
 
 @pytest.mark.parametrize("repeat_invalid", [False, True])
@@ -149,9 +133,7 @@ def test_malformed_reply_uses_one_saved_correction(owner, monkeypatch, repeat_in
 
     _, _, chat = create(owner)
 
-    def infer(schema, system, payload, model, **kwargs):
-        if schema is Interpretation:
-            return Interpretation()
+    def reply(payload):
         if "validation_error" not in payload or repeat_invalid:
             try:
                 Reply.model_validate({"text": "x", "analysis_references": ["x"] * 101})
@@ -160,23 +142,19 @@ def test_malformed_reply_uses_one_saved_correction(owner, monkeypatch, repeat_in
         assert payload["rejected_reply"]["raw"] == '{"malformed": true}'
         return Reply(text="The corrected response.")
 
-    monkeypatch.setattr(model_access, "structured", model_double(infer))
-    turn = send(owner, chat["id"]).json()
-    run_chat_turn(UUID(turn["id"]))
-    saved = owner.get(f"/api/conversations/{chat['id']}").json()["turns"][0]
+    saved = complete(owner, chat, monkeypatch, reply)["turns"][0]
     assert saved["calls"] == 3
     assert saved["status"] == ("failed" if repeat_invalid else "succeeded")
     with Session(engine()) as db:
-        assert db.get(ChatTurn, UUID(turn["id"])).receipts["invalid_model:reply"]["raw"]
+        assert db.get(ChatTurn, UUID(saved["id"])).receipts["invalid_model:reply"]["raw"]
     if repeat_invalid:
         assert not saved["retryable"] and "after one correction" in saved["error"]
 
 
 def test_completed_turn_and_conversation_inputs_are_immutable(owner, monkeypatch):
     _, _, chat = create(owner)
-    monkeypatch.setattr(model_access, "structured", model_double(scripted))
-    turn = send(owner, chat["id"]).json()
-    run_chat_turn(UUID(turn["id"]))
+    turn = complete(owner, chat, monkeypatch, lambda _: Reply(text="Saved."))["turns"][0]
+    assert turn["status"] == "succeeded"
     with Session(engine()) as db:
         with pytest.raises(DBAPIError):
             db.execute(update(ChatTurn).where(ChatTurn.id == UUID(turn["id"])).values(text="rewritten"))
@@ -197,16 +175,68 @@ def test_forged_context_and_artifact_bindings_rejected(owner):
         ).status_code
         == 404
     )
-    response = owner.post(
-        f"/api/conversations/{chat['id']}/turns",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_turn": 0,
-            "text": "Use this chart",
-            "artifact_ids": [str(uuid4())],
-        },
-    )
-    assert response.status_code == 404
+    ids = [str(uuid4()) for _ in range(5)]
+    assert send(owner, chat["id"], artifact_ids=ids[:1]).status_code == 404
+    assert send(owner, chat["id"], analysis_ids=ids[:1]).status_code == 404
+    assert send(owner, chat["id"], artifact_ids=ids[:2], analysis_ids=ids[2:]).status_code == 422
+    assert send(owner, chat["id"], artifact_ids=ids[:1], analysis_ids=ids[:1]).status_code == 422
+
+
+def test_only_attached_files_and_facts_enter_a_followup(owner, monkeypatch):
+    _, _, chat = create(owner)
+    cid = chat["id"]
+    packets, submitted = [], []
+
+    def run(identity, code, csv, inputs, runtime):
+        submitted.append(dict(inputs))
+        value = 5 if len(submitted) == 1 else 17
+        raw = json.dumps({"mean": value}).encode()
+        key = f"exploration/{identity}/facts.json"
+        files().put(key, raw)
+        return {"ok": True, "stdout": "", "stderr": "", "facts": {"mean": value},
+                "files": {"facts.json": {"key": key, "sha256": runner.digest(raw)}}}
+
+    def infer(request):
+        packet = request.payload
+        packets.append(packet)
+        schema = request.response_model
+        if schema is Interpretation:
+            text = packet["current_message"]
+            return Interpretation(exploration=text, passage=text) if text.startswith("Compute") else Interpretation()
+        if schema is ExploreAction:
+            return ExploreAction(action="finish") if packet["history"] else ExploreAction(action="run_code", code="pass")
+        if schema is Exploration:
+            return Exploration(status="completed", summary="Computed.", facts=["mean"], step=1,
+                               findings=["Mean [mean]."], limitations=["Descriptive."], method="Average.")
+        if packet["current_message"] == "Explain.":
+            source = next(key for key, item in packet["numeric_evidence"].items() if item["reference"] == "artifact_1.mean")
+            return Reply(text="The mean is 17.", numbers=[{"source": source, "value": 17}])
+        return Reply(text="Acknowledged.")
+
+    monkeypatch.setattr(runner, "ready", lambda: {"runtime_hash": "controlled"})
+    monkeypatch.setattr(runner, "run", run)
+    monkeypatch.setattr(model_access, "structured", infer)
+
+    def turn(index, text, selected):
+        accepted = send(owner, cid, text, index, artifact_ids=selected).raise_for_status().json()
+        run_chat_turn(UUID(accepted["id"]))
+        saved = owner.get(f"/api/conversations/{cid}").json()
+        assert saved["turns"][-1]["status"] == "succeeded", saved["turns"][-1]
+        return saved
+
+    first = turn(0, "Compute a mean.", [])["artifacts"][0]["id"]
+    second = turn(1, "Compute a refinement.", [first])["artifacts"][1]["id"]
+    assert set(submitted[0]) == {"dataset.csv"}
+    assert set(submitted[1]) == {"dataset.csv", "artifact_1/facts.json"}
+    assert json.loads(submitted[1]["artifact_1/facts.json"]) == {"mean": 5}
+    assert send(owner, create(owner)[2]["id"], artifact_ids=[first]).status_code == 404
+    reply = turn(2, "Explain.", [second])["turns"][-1]["reply"]
+    assert reply["numbers"] == [{"source": f"artifact.{second}.mean", "value": 17}]
+    assert [entry["facts"] for entry in packets[-1]["artifacts"]] == [{"mean": 17}]
+    turn(3, "Discuss the dataset.", [])
+    assert not packets[-1]["artifacts"]
+    assert not any(item["basis"] == "computed" for item in packets[-1]["numeric_evidence"].values())
+    assert all(identity not in json.dumps(packets) for identity in (first, second))
 
 
 def test_numeric_and_product_gates():
@@ -232,56 +262,23 @@ def test_numeric_and_product_gates():
         validate_record(record.model_copy(update={"findings": ["The mean is 3 [invented]."]}), steps, set(), unexpected_output)
 
 
-def test_grouped_number_formatting_keeps_exact_source_binding():
+def test_reply_numbers_bind_to_exact_evidence():
     from backend.numerical import numbers, validate
     from backend.validation import ReplyNumber
 
     assert numbers("42,613 people; -1,234.5; 1.2e3; list [1, 234].") == [42613, -1234.5, 1200, 1, 234]
-    reply = Reply(text="The sample contains 42,613 people.", numbers=[ReplyNumber(source="n", value=42613)])
-    validate(reply, {"n": {"value": 42613}})
-    with pytest.raises(ValueError, match="does not match"):
-        validate(reply, {"n": {"value": 42693}})
-
-
-def test_reply_numbers_bind_to_exact_evidence():
-    from backend.numerical import validate
-    from backend.validation import ReplyNumber
-
-    evidence = {"mean": {"value": 71.65426356589147}, "count": {"value": 645}}
+    evidence = {"mean": {"value": 71.65426356589147}, "count": {"value": 42613}}
     validate(
         Reply(
-            text="The mean is 71.65 for 645 observations.",
-            numbers=[ReplyNumber(source="mean", value=71.65), ReplyNumber(source="count", value=645)],
+            text="The mean is 71.65 for 42,613 observations.",
+            numbers=[ReplyNumber(source="mean", value=71.65), ReplyNumber(source="count", value=42613)],
         ),
         evidence,
     )
     with pytest.raises(ValueError, match="metadata"):
         validate(Reply(text="The mean is 71.65."), evidence)
     with pytest.raises(ValueError, match="does not match"):
-        validate(
-            Reply(text="The mean is 71.65.", numbers=[ReplyNumber(source="count", value=71.65)]), evidence
-        )
-
-
-def test_worded_duration_is_not_a_numeric_operand_and_reply_packet_says_so(owner, monkeypatch):
-    from backend.numerical import validate
-    from backend.validation import ReplyNumber
-
-    _, _, chat = create(owner)
-    packets = []
-
-    def infer(schema, system, payload, model, **kwargs):
-        if schema is Reply:
-            packets.append(payload)
-            return Reply(text="The follow-up takes place one month after assignment.")
-        return Interpretation()
-
-    monkeypatch.setattr(model_access, "structured", model_double(infer))
-    turn = send(owner, chat["id"], "Follow-up takes place one month after assignment.").json()
-    run_chat_turn(UUID(turn["id"]))
-    assert not any(item["reference"] == "user.current" for item in packets[0]["numeric_evidence"].values())
-    saved = owner.get(f"/api/conversations/{chat['id']}").json()
-    assert saved["turns"][0]["status"] == "succeeded"
+        validate(Reply(text="The mean is 71.65.", numbers=[ReplyNumber(source="count", value=71.65)]), evidence)
     with pytest.raises(ValueError, match="does not match"):
         validate(Reply(text="Follow-up at 1 month.", numbers=[ReplyNumber(source="duration", value=1)]),
                  {"duration": {"value": "Follow-up takes place one month after assignment."}})
@@ -303,19 +300,14 @@ def test_pinned_context_does_not_adopt_new_head(owner, monkeypatch):
     with Session(engine()) as db:
         seed_revision(db, version_id)
         db.commit()
-    seen = []
+    def reply(payload):
+        assert payload["context"]["revision_id"] == str(first_id)
+        return Reply(text="The saved question concerns score.")
 
-    def infer(schema, system, payload, model, **kwargs):
-        seen.append(payload["context"]["revision_id"])
-        return scripted(schema, system, payload, model, **kwargs)
-
-    monkeypatch.setattr(model_access, "structured", model_double(infer))
-    turn = send(owner, chat["id"]).json()
-    run_chat_turn(UUID(turn["id"]))
-    current = owner.get(f"/api/conversations/{chat['id']}").json()
+    current = complete(owner, chat, monkeypatch, reply)
+    assert current["turns"][0]["status"] == "succeeded"
     assert current["newer_context_available"] is True
     assert current["context_revision_id"] == str(first_id)
-    assert set(seen) == {str(first_id)}
 
 
 @pytest.fixture
@@ -357,9 +349,7 @@ def context_chat(owner):
 def test_reply_context_citations_verified_and_corrected(owner, context_chat, monkeypatch, first_key):
     replies = []
 
-    def infer(schema, system, payload, model, **kwargs):
-        if schema is Interpretation:
-            return Interpretation()
+    def reply(payload):
         replies.append(payload)
         if len(replies) == 2:
             assert "validation_error" in payload
@@ -369,10 +359,7 @@ def test_reply_context_citations_verified_and_corrected(owner, context_chat, mon
             context_keys=[first_key if len(replies) == 1 else "relationships.known"],
         )
 
-    monkeypatch.setattr(model_access, "structured", model_double(infer))
-    turn = send(owner, context_chat["id"]).json()
-    run_chat_turn(UUID(turn["id"]))
-    saved = owner.get(f"/api/conversations/{context_chat['id']}").json()
+    saved = complete(owner, context_chat, monkeypatch, reply)
     result = saved["turns"][0]
     assert result["status"] == "succeeded", result
     assert result["reply"]["context_keys"] == ["relationships.known"]
@@ -382,50 +369,41 @@ def test_reply_context_citations_verified_and_corrected(owner, context_chat, mon
 
 
 def test_context_citation_correction_is_bounded(owner, context_chat, monkeypatch):
-    def infer(schema, *args, **kwargs):
-        if schema is Interpretation:
-            return Interpretation()
-        return Reply(text="An unverified reply.", context_keys=["relationships.missing"])
-
-    monkeypatch.setattr(model_access, "structured", model_double(infer))
-    turn = send(owner, context_chat["id"]).json()
-    identity = UUID(turn["id"])
-    run_chat_turn(identity)
-    saved = owner.get(f"/api/conversations/{context_chat['id']}").json()
+    saved = complete(owner, context_chat, monkeypatch, lambda _: Reply(
+        text="An unverified reply.", context_keys=["relationships.missing"]
+    ))
     result = saved["turns"][0]
     assert result["status"] == "failed" and result["calls"] == 3
     assert result["reply"] is None and saved["artifacts"] == []
     assert "after one correction" in result["error"]
     assert not result["retryable"]
+    identity = UUID(result["id"])
     assert owner.post(f"/api/conversations/{context_chat['id']}/turns/{identity}/retry").status_code == 409
     run_chat_turn(identity)
     assert owner.get(f"/api/conversations/{context_chat['id']}").json() == saved
 
 
 def test_context_correction_recovers_saved_reply_without_repeating_work(owner, context_chat, monkeypatch):
-    def broken(schema, system, payload, model, **kwargs):
-        if schema is Interpretation:
-            return Interpretation()
+    def broken(payload):
         if "validation_error" in payload:
             raise RuntimeError("provider unavailable during correction")
         return Reply(text="An unverified reply.", context_keys=["relationships.missing"])
 
-    monkeypatch.setattr(model_access, "structured", model_double(broken))
-    turn = send(owner, context_chat["id"]).json()
-    identity = UUID(turn["id"])
-    run_chat_turn(identity)
-    saved = owner.get(f"/api/conversations/{context_chat['id']}").json()["turns"][0]
+    saved = complete(owner, context_chat, monkeypatch, broken)["turns"][0]
+    identity = UUID(saved["id"])
     assert saved["status"] == "failed" and saved["calls"] == 3 and saved["retryable"]
 
-    def recovered(schema, system, payload, model, **kwargs):
-        assert schema is Reply and "validation_error" in payload
+    def recovered(request):
+        assert request.response_model is Reply and "validation_error" in request.payload
         return Reply(text="Group preceded the score.", context_keys=["relationships.known"])
 
-    monkeypatch.setattr(model_access, "structured", model_double(recovered))
+    monkeypatch.setattr(model_access, "structured", recovered)
     assert owner.post(f"/api/conversations/{context_chat['id']}/turns/{identity}/retry").status_code == 202
     run_chat_turn(identity)
     result = owner.get(f"/api/conversations/{context_chat['id']}").json()["turns"][0]
     assert result["status"] == "succeeded" and result["calls"] == 4
+    run_chat_turn(identity)
+    assert owner.get(f"/api/conversations/{context_chat['id']}").json()["turns"][0] == result
     with Session(engine()) as db:
         receipts = db.get(ChatTurn, identity).receipts
         assert receipts["model:reply"]["context_keys"] == ["relationships.missing"]
@@ -435,35 +413,28 @@ def test_context_correction_recovers_saved_reply_without_repeating_work(owner, c
 def test_reply_cannot_cite_context_without_a_pinned_revision(owner, monkeypatch):
     _, _, chat = create(owner)
 
-    def infer(schema, system, payload, model, **kwargs):
-        if schema is Interpretation:
-            return Interpretation()
+    def reply(payload):
         if "validation_error" in payload:
             assert "without a selected revision" in payload["validation_error"]
             assert payload["context"] == {}
             return Reply(text="No context is selected for this conversation.")
         return Reply(text="An unverified reply.", context_keys=["relationships.known"])
 
-    monkeypatch.setattr(model_access, "structured", model_double(infer))
-    turn = send(owner, chat["id"]).json()
-    run_chat_turn(UUID(turn["id"]))
-    result = owner.get(f"/api/conversations/{chat['id']}").json()["turns"][0]
+    result = complete(owner, chat, monkeypatch, reply)["turns"][0]
     assert result["status"] == "succeeded" and result["calls"] == 3
     assert result["reply"]["context_keys"] == []
 
 
-def test_retry_enqueue_rollback_and_old_delivery_failure(owner, monkeypatch):
+def test_retry_enqueue_rollback_and_old_delivery_failure(owner, monkeypatch, fail_delivery):
     _, _, chat = create(owner)
     conversation = chat["id"]
     base = f"/api/conversations/{conversation}"
-    body = {"text": "Discuss the score column.", "submission_id": str(uuid4()), "expected_turn": 0}
-    accepted = owner.post(base + "/turns", json=body)
-    assert accepted.status_code == 202, accepted.text
-    identity = UUID(accepted.json()["id"])
+    identity = UUID(send(owner, conversation).raise_for_status().json()["id"])
     retry_path = base + f"/turns/{identity}/retry"
     with Session(engine()) as db:
         original_job = db.get(ChatTurn, identity).job_id
-    mark_chat_deliveries_failed([original_job])
+    failed_jobs = fail_delivery(original_job)
+    mark_chat_deliveries_failed(failed_jobs)
     failed = owner.get(base).json()["turns"][0]
     assert failed["status"] == "failed" and failed["retryable"]
     real_enqueue = ProcrastinateChatQueue.enqueue
@@ -482,7 +453,7 @@ def test_retry_enqueue_rollback_and_old_delivery_failure(owner, monkeypatch):
     retried = owner.post(retry_path, json={})
     assert retried.status_code == 202, retried.text
     assert retried.json()["status"] == "queued"
-    mark_chat_deliveries_failed([original_job])
+    mark_chat_deliveries_failed(failed_jobs)
     assert owner.get(base).json()["turns"][0] == retried.json()
     assert owner.post(retry_path, json={}).json() == retried.json()
     with Session(engine()) as db:
@@ -516,7 +487,8 @@ def test_runner_receipt_recovery_and_atomic_publication(owner, tmp_path, monkeyp
     monkeypatch.setattr(runner, "ready", lambda: {"runtime_hash": runtime_hash})
     monkeypatch.setattr(runner, "time", SimpleNamespace(sleep=supervise, time=real_time.time, monotonic=real_time.monotonic))
 
-    def infer(schema, system, payload, model, **kwargs):
+    def infer(prepared):
+        schema, payload = prepared.response_model, prepared.payload
         calls.append(schema)
         if schema is Interpretation:
             return Interpretation(exploration=request, passage=request)
@@ -531,7 +503,7 @@ def test_runner_receipt_recovery_and_atomic_publication(owner, tmp_path, monkeyp
         assert "sha256" not in json.dumps(payload["exploration_result"])
         return Reply(text="The saved table contains the group summary.")
 
-    monkeypatch.setattr(model_access, "structured", model_double(infer))
+    monkeypatch.setattr(model_access, "structured", infer)
     response = send(owner, chat["id"], text=request)
     assert response.status_code == 202, response.text
     turn_id = UUID(response.json()["id"])

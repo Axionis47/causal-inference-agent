@@ -56,84 +56,83 @@ def project_context(content: ContextContent, keys: list[str]) -> tuple[ContextCo
     if len(keys) > 100:
         raise ValueError("Read at most 100 keys at a time.")
     entries = dict(statement_entries(content))
-    chosen: set[str] = set()
+    pending: set[str] = set()
     selected_columns: set[str] = set()
     included: set[str] = set()
     include_brief = False
     for key in keys:
+        included.add(key)
         if key == "analysis_brief":
             include_brief = True
-            included.add(key)
             if content.analysis_brief:
-                chosen.update(brief_source_keys(content.analysis_brief) & entries.keys())
+                pending.update(brief_source_keys(content.analysis_brief) & entries.keys())
                 question = selected_question(content.analysis_brief)
                 selected_columns.update(set(question.outcome_columns) & content.columns.keys())
                 selected_columns.update(cid for item in question.exposures for cid in item.column_ids if cid in content.columns)
             continue
-        if key.startswith("columns.") and key.endswith(".identity") and len(key.split(".")) == 3:
-            cid = key.split(".")[1]
-            if cid not in content.columns:
-                raise ValueError(f"Unknown context key: {key}")
-            selected_columns.add(cid)
-            included.add(key)
+        if key in entries:
+            pending.add(key)
             continue
+        parts = key.split(".")
         if key in {"dataset", "columns", "concepts", "relationships"}:
-            chosen.update(k for k in entries if k.startswith(key + "."))
             if key == "columns":
                 selected_columns.update(content.columns)
-            included.add(key)
-        elif key in entries:
-            chosen.add(key)
-        elif key.startswith("columns.") and len(key.split(".")) == 2:
-            cid = key.split(".")[1]
+        elif parts[0] == "columns" and (len(parts) == 2 or parts[2:] == ["identity"]):
+            cid = parts[1]
             if cid not in content.columns:
                 raise ValueError(f"Unknown context key: {key}")
             selected_columns.add(cid)
-            chosen.update(k for k in entries if k.startswith(key + "."))
+            if len(parts) == 3:
+                continue
             for k, statement in entries.items():
                 if isinstance(statement, DatasetStatement) and (
                     not statement.column_ids or cid in statement.column_ids
                 ):
-                    chosen.add(k)
+                    pending.add(k)
                 if isinstance(statement, Relationship) and any(
                     p.kind == "column" and p.id == cid for p in statement.participants
                 ):
-                    chosen.add(k)
-            included.add(key)
+                    pending.add(k)
         else:
             slot(content, key)  # Reject malformed or absent keys; valid empty fields remain readable.
-            chosen.update(k for k in entries if k.startswith(key + "."))
-            if key.startswith("columns."):
-                selected_columns.add(key.split(".")[1])
-            included.add(key)
+            if parts[0] == "columns":
+                selected_columns.add(parts[1])
+        pending.update(k for k in entries if k.startswith(key + "."))
     # Include reference targets and replacement history. A referenced withdrawn
     # concept remains withdrawn; it must not be revived by a read.
     by_id = {key.rsplit(".", 1)[-1]: key for key in entries}
-    while True:
-        before = (len(chosen), len(selected_columns))
-        for key in list(chosen):
-            statement = entries[key]
-            chosen.update(statement.conflicts_with or [])
-            chosen.update(other for other, record in entries.items() if key in (record.conflicts_with or []))
-            if key.startswith("columns."):
-                selected_columns.add(key.split(".")[1])
-            if isinstance(statement, DatasetStatement):
-                selected_columns.update(statement.column_ids)
-            if isinstance(statement, Relationship):
-                for participant in statement.participants:
-                    if participant.kind == "column":
-                        selected_columns.add(participant.id)
-                        chosen.update(k for k in entries if k.startswith(f"columns.{participant.id}."))
-                    else:
-                        chosen.add(f"concepts.{participant.id}")
-            if statement.replaces:
-                chosen.add(by_id[statement.replaces])
-        if before == (len(chosen), len(selected_columns)):
-            break
+    by_column: dict[str, set[str]] = {}
+    conflicts: dict[str, set[str]] = {}
+    for key, statement in entries.items():
+        if key.startswith("columns."):
+            by_column.setdefault(key.split(".")[1], set()).add(key)
+        for other in statement.conflicts_with or []:
+            conflicts.setdefault(other, set()).add(key)
+            conflicts.setdefault(key, set()).add(other)
+    chosen: set[str] = set()
+    while pending:
+        key = pending.pop()
+        if key in chosen:
+            continue
+        chosen.add(key)
+        statement = entries[key]
+        pending.update(conflicts.get(key, ()))
+        if key.startswith("columns."):
+            selected_columns.add(key.split(".")[1])
+        if isinstance(statement, DatasetStatement):
+            selected_columns.update(statement.column_ids)
+        if isinstance(statement, Relationship):
+            for participant in statement.participants:
+                if participant.kind == "column":
+                    selected_columns.add(participant.id)
+                    pending.update(by_column.pop(participant.id, ()))
+                else:
+                    pending.add(f"concepts.{participant.id}")
+        if statement.replaces:
+            pending.add(by_id[statement.replaces])
     result = ContextContent(
-        analysis_brief=content.analysis_brief.model_copy(deep=True)
-        if include_brief and content.analysis_brief
-        else None,
+        temporal=content.temporal if content.temporal and content.temporal.source_key in chosen else None,
+        analysis_brief=content.analysis_brief if include_brief else None,
         columns={
             cid: type(content.columns[cid])(identity=content.columns[cid].identity)
             for cid in content.columns
@@ -142,7 +141,7 @@ def project_context(content: ContextContent, keys: list[str]) -> tuple[ContextCo
     )
     for key in sorted(chosen):
         target, sid = key.rsplit(".", 1)
-        slot(result, target)[sid] = entries[key].model_copy(deep=True)
+        slot(result, target)[sid] = entries[key]
     included.update(chosen)
     included.update(f"columns.{cid}.identity" for cid in selected_columns)
     source_ids = {str(cite.source_id) for key in chosen for cite in entries[key].citations}

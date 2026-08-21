@@ -1,12 +1,7 @@
 """Exercise private live authorization and the exact conversation artifact contract."""
 
-import asyncio
 import json
-import os
-import subprocess
-import sys
 from dataclasses import replace
-from fractions import Fraction
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -15,26 +10,26 @@ from conftest import PASSWORD
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
-from test_analysis_run import RELATION, ROOT, apply, make_study, start, start_body
-from test_experiment_coding import PINS, _author, _historical_candidate, _receipt, _seal
-from test_experiment_handoff import draft, scripted
+from test_analysis_run import QUESTION, ROOT, apply, make_study, start, start_body
+from test_experiment_coding import PINS, _author, _receipt, _reopen, _seal
 
+from backend import model_access
 from backend.analysis_run.coding_contracts import VerificationReceipt
-from backend.analysis_run.contracts import LIVE_SCOPE, canonical_bytes, fingerprint
-from backend.analysis_run.design_contracts import DesignDisposition, ScientificObjection
+from backend.analysis_run.contracts import LIVE_SCOPE, canonical_bytes
+from backend.analysis_run.design_contracts import DesignDisposition
 from backend.analysis_run.design_ports import DesignConflict
-from backend.analysis_run.handoffs import decision_frontier
+from backend.chat.contracts import Interpretation
 from backend.config import settings
 from backend.context.contracts import QuestionSelection
+from backend.datasets.application import DatasetLibrary
 from backend.db import engine
 from backend.execution import runner
 from backend.integration import experiment_coding as coding
-from backend.integration import experiment_discussion
 from backend.integration import experiment_live as live
 from backend.integration.analysis_run import ExperimentTransaction
-from backend.integration.experiment_design import register_material_finding
+from backend.integration.chat import run_chat_turn
 from backend.integration.experiment_design_store import ExperimentDesignStore
-from backend.jobs import app
+from backend.integration.experiment_progress import run_progress
 from backend.main import app as api
 from backend.models import (
     ChatTurn,
@@ -51,48 +46,28 @@ KIND = "verified-experiment-result"
 
 @pytest.fixture(autouse=True)
 def local_live_settings(monkeypatch, tmp_path):
-    monkeypatch.setattr(settings(), "storage_dir", tmp_path)
     monkeypatch.setattr(settings(), "sandbox_queue", tmp_path / "queue")
     monkeypatch.setattr(settings(), "experiment_design_enabled", True)
     monkeypatch.setattr(settings(), "experiment_coding_enabled", True)
     monkeypatch.setattr(settings(), "experiment_live_enabled", True)
     monkeypatch.setattr(runner, "ready", lambda: {"runtime_hash": PINS})
+    monkeypatch.setattr(coding.experiment_program_candidate, "verify", _receipt)
 
 
-def _study(owner, *, swapped=False, adverse=False):
-    rows = []
-    for cluster, values, placebo in (("A", [10], 2), ("B", [6, 6, 6], 4), ("C", [4, 4, 4], 2), ("D", [0], 4)):
-        for index, outcome in enumerate(values, 1):
-            rows.append([f"{cluster}{index}", cluster, int(cluster in {"A", "B"}), outcome, placebo, 1])
-    manifest = {
-        "schema_version": 1,
-        "eligible_rows": 8,
-        "cluster_count": 4,
-        "assigned_count": 2,
-        "eligible_membership_sha256": fingerprint(sorted([row[0], row[1], bool(row[2])] for row in rows)),
-    }
-    if swapped:
-        rows[0][0] = "unregistered-unit"
-    if adverse:
-        rows[0][4] = 4
-    rows.append(["excluded-row", "A", 1, 90, 90, 0])
-    return make_study(owner, width=8, rows=[row + ["unused"] * 2 for row in rows],
-                      roster_manifest=canonical_bytes(manifest).decode())
+def _study(owner):
+    return make_study(owner, width=8, rows=[
+        [unit, cluster, assignment, outcome, placebo, 1, "out-of-scope", "unused"]
+        for unit, cluster, assignment, outcome, placebo in [
+            ("A1", "A", 1, 10, 2), ("B1", "B", 1, 6, 4), ("C1", "C", 0, 4, 2), ("D1", "D", 0, 0, 4),
+        ]
+    ])
 
 
-def _verified(owner, monkeypatch, study, *, live_scope=True, valid_adverse=False):
+def _verified(owner, monkeypatch, study, *, live_scope=True):
     monkeypatch.setattr(settings(), "experiment_live_enabled", live_scope)
-    outcomes = ["zero_imbalance", "balance_caution"] if valid_adverse else ["zero_imbalance"]
-    _study, run_id, digest = _seal(owner, monkeypatch, study=study, balance_outcomes=outcomes)
+    _, run_id, digest = _seal(owner, monkeypatch, study=study)
     assert owner.get(f"{ROOT}/{run_id}").json()["capability_scope"] == (LIVE_SCOPE if live_scope else "design-handoff-1")
-    monkeypatch.setattr(coding.experiment_program_candidate, "author", _historical_candidate)
-    monkeypatch.setattr(coding.runtime, "verify", _receipt)
-
-    async def seal_in_worker():
-        async with app.open_async():
-            await asyncio.to_thread(coding.process, run_id, 1, digest)
-
-    asyncio.run(seal_in_worker())
+    coding.process(run_id, 1, digest, model=_author([]))
     with Session(engine()) as db:
         intent = db.scalar(select(ExperimentLiveIntent).where(ExperimentLiveIntent.run_id == run_id))
         if not live_scope:
@@ -104,25 +79,23 @@ def _verified(owner, monkeypatch, study, *, live_scope=True, valid_adverse=False
         return run_id, intent.id
 
 
-def _fake_isolated_supervisor(monkeypatch, tmp_path):
-    submitted = {}
+def _supervisor(monkeypatch, tmp_path, *, status="passed", outcome="zero_imbalance"):
+    """Check gated submission and supply a controlled aggregate from the isolated program."""
     accepted = set()
     released = set()
     computations = []
 
     def prepare(identity, code, csv, inputs, runtime_hash, *, gated):
-        assert gated and csv == b""
-        assert set(inputs) == {"synthetic-request.json", "cluster_runtime.py"}
-        assert b"excluded-row" not in inputs["synthetic-request.json"]
-        ticket = runner.PreparedRun(
-            identity, tmp_path / str(identity), "test-private-receipt", runner.digest(inputs["synthetic-request.json"]),
-            runtime_hash,
+        assert gated and set(inputs) == {"request.json", "program.py"}
+        assert csv.splitlines() == [
+            b"eligible_unit,cluster,original_assignment,outcome,placebo,roster_flag",
+            b"A1,A,1,10,2,1", b"B1,B,1,6,4,1", b"C1,C,0,4,2,1", b"D1,D,0,0,4,1",
+        ]
+        return runner.PreparedRun(
+            identity, tmp_path / str(identity), "test-private-receipt", runner.digest(inputs["request.json"]), runtime_hash,
         )
-        submitted[identity] = inputs
-        return ticket
 
     def await_acceptance(ticket):
-        assert ticket.identity in submitted and ticket.identity not in computations
         assert _state(ticket.identity) == "admitted"
         accepted.add(ticket.identity)
 
@@ -130,23 +103,19 @@ def _fake_isolated_supervisor(monkeypatch, tmp_path):
         assert ticket.identity in accepted and _state(ticket.identity) == "accepted"
         released.add(ticket.identity)
 
-    def collect(ticket, code, *, gated):
-        assert gated and ticket.identity in released
+    def collect(ticket, code, *, gated, aggregate_only):
+        assert gated and ticket.identity in released and aggregate_only == "program-result.json"
         computations.append(ticket.identity)
-        folder = tmp_path / str(ticket.identity)
-        folder.mkdir()
-        for name, raw in submitted[ticket.identity].items():
-            (folder / name).write_bytes(raw)
-        (folder / "code.py").write_text(code)
-        subprocess.run(
-            [sys.executable, "-I", str(folder / "code.py")], cwd=folder,
-            env={"INPUTS_DIR": str(folder), "PATH": os.defpath}, check=True, capture_output=True,
-        )
-        result = (folder / "live-result.json").read_bytes()
+        raw = canonical_bytes({
+            "source_rows": 4, "results": {"primary": [{"metrics": {"estimate": 6}}]},
+            "checks": {"pre_placebo": {"status": status, "outcome": outcome}} if status else {},
+        })
         key = f"test-runtime/{ticket.identity}.json"
-        files().put(key, result)
-        return {"ok": True, "runtime_hash": ticket.runtime_hash,
-                "files": {"live-result.json": {"key": key, "sha256": runner.digest(result)}}}
+        files().put(key, raw)
+        return {
+            "ok": True, "runtime_hash": ticket.runtime_hash, "request_hash": ticket.request_hash,
+            "files": {aggregate_only: {"key": key, "sha256": runner.digest(raw)}},
+        }
 
     monkeypatch.setattr(runner, "prepare", prepare)
     monkeypatch.setattr(runner, "await_acceptance", await_acceptance)
@@ -188,104 +157,44 @@ def _artifact(owner, study, run, intent):
     return location, result.json()
 
 
-@pytest.mark.parametrize("current_design", [True, False], ids=["current-design", "historical-design"])
-def test_generated_live_result_uses_exact_policy_projection_and_chat_binding(
-    owner, monkeypatch, tmp_path, current_design,
-):
-    study = make_study(owner, width=5, rows=[["id-1", "0", "6", "out-of-scope", "unused"]])
-    proposed = draft(study)
-    policy = proposed.policy
-    assert policy is not None
-    scripted(monkeypatch, proposed)
-    run_id = UUID(start(owner, study)["id"])
-    from backend.integration.experiment_design import process as design
+def test_stale_design_cannot_receive_live_grant(owner, monkeypatch):
+    _, run, digest = _seal(owner, monkeypatch, study=_study(owner))
+    reopen = ExperimentDesignStore.checkpoint
 
-    design(run_id)
-    accepted = owner.get(f"{ROOT}/{run_id}/design").json()["policy"]
-    _author(monkeypatch, [])
-    monkeypatch.setattr(coding.experiment_program_candidate, "verify", _receipt)
-    if not current_design:
-        reopen = ExperimentDesignStore.checkpoint
+    def without_review(store, identity):
+        version, checkpoint = reopen(store, identity)
+        return version, checkpoint.model_copy(update={"scientific_review": None})
 
-        def checkpoint_without_current_review(store, identity):
-            version, checkpoint = reopen(store, identity)
-            return version, checkpoint.model_copy(update={"scientific_review": None})
-
-        monkeypatch.setattr(ExperimentDesignStore, "checkpoint", checkpoint_without_current_review)
-
-    coding.process(run_id, 1, accepted["digest"])
+    monkeypatch.setattr(ExperimentDesignStore, "checkpoint", without_review)
+    coding.process(run, 1, digest, model=_author([]))
     with Session(engine()) as db:
-        intent = db.scalar(select(ExperimentLiveIntent).where(ExperimentLiveIntent.run_id == run_id))
-        assert intent is not None
-        if not current_design:
-            assert intent.state == "blocked" and intent.blocker["code"] == "design_verification_stale"
-            assert intent.grant is None and intent.delivery_id is None and intent.projection_sha256 is None
-            return
-        assert intent.grant["roster"] is None
-        identity = intent.id
-
-    submissions = []
-
-    def prepare(run, code, csv, inputs, runtime_hash, *, gated):
-        assert gated and b"out-of-scope" not in csv
-        assert csv.splitlines() == [b"worker,assignment,hours", b"id-1,0,6"]
-        assert set(inputs) == {"request.json", "program.py"}
-        ticket = runner.PreparedRun(run, tmp_path / str(run), "record.json", fingerprint(inputs["request.json"].decode()), runtime_hash)
-        submissions.append(ticket.request_hash)
-        return ticket
-
-    def collect(ticket, code, *, gated, aggregate_only):
-        assert gated and aggregate_only == "program-result.json"
-        raw = canonical_bytes({"source_rows": 1, "results": {"primary": [{"metrics": {"estimate": 2}}]}, "checks": {}})
-        files().put("test-program-result.json", raw)
-        return {
-            "ok": True, "runtime_hash": ticket.runtime_hash, "request_hash": ticket.request_hash,
-            "files": {aggregate_only: {"key": "test-program-result.json", "sha256": runner.digest(raw)}},
-        }
-
-    monkeypatch.setattr(runner, "prepare", prepare)
-    monkeypatch.setattr(runner, "await_acceptance", lambda _: None)
-    monkeypatch.setattr(runner, "release", lambda _: None)
-    monkeypatch.setattr(runner, "collect", collect)
-    live.process(identity)
-    live.process(identity)
-    assert len(submissions) == 1
-    _, body = _artifact(owner, study, run_id, identity)
-    assert body["result"]["schema_version"] == 2
-    assert body["result"]["results"][0]["cells"] == [{"index": [], "metrics": {"estimate": 2.0}}]
-    with Session(engine()) as db:
-        cid = UUID(str(study.conversation))
-        discussion = experiment_discussion.ConversationAnalysisDiscussion(db)
-        material = discussion.views(cid, [run_id], discussion.capture(cid))
-        assert material[0].result["facts"]["primary.estimate"] == 2
-        assert discussion.views(uuid4(), [run_id], discussion.capture(cid)) == []
+        intent = db.scalar(select(ExperimentLiveIntent).where(ExperimentLiveIntent.run_id == run))
+        assert intent.state == "blocked" and intent.blocker["code"] == "design_verification_stale"
+        assert intent.grant is None and intent.delivery_id is None and intent.projection_sha256 is None
 
 
-@pytest.mark.parametrize(("adverse", "valid_adverse"), [(False, False), (True, False), (True, True)])
-def test_live_cluster_publishes_exact_result_and_scope_once(owner, monkeypatch, tmp_path, adverse, valid_adverse):
-    study = _study(owner, adverse=adverse)
-    run, intent = _verified(owner, monkeypatch, study, valid_adverse=valid_adverse)
-    computations = _fake_isolated_supervisor(monkeypatch, tmp_path)
+def test_live_result_uses_exact_policy_projection_and_chat_binding(owner, monkeypatch, tmp_path):
+    study = _study(owner)
+    run, intent = _verified(owner, monkeypatch, study)
+    computations = _supervisor(monkeypatch, tmp_path)
     live.process(intent)
     live.process(intent)
     assert computations == [intent]
     location, body = _artifact(owner, study, run, intent)
     result = body["result"]
-    assert result["primary"] == {
-        "effect": {"numerator": "6", "denominator": "1"}, "p_value": {"numerator": "1", "denominator": "3"},
-    }
-    assert result["placebo"]["p_value"] == {"numerator": "1", "denominator": "1"}
-    assert Fraction(**{key: int(value) for key, value in result["placebo"]["effect"].items()}) == int(adverse)
-    check = result["checks"][0]
-    assert check["status"] == ("adverse" if adverse else "passed")
-    assert check["consequence"] == ("Qualify interpretation" if adverse and not valid_adverse else None)
-    assert check["outcome"] == ("balance_caution" if valid_adverse else None if adverse else "zero_imbalance")
-    assert result["scope"] == {
-        "source_rows": 9, "eligible_rows": 8, "excluded_rows": 1, "cluster_count": 4, "assigned_count": 2,
-    }
+    assert result["schema_version"] == 2 and result["source_rows"] == 4
+    assert result["results"][0]["cells"] == [{"index": [], "metrics": {"estimate": 6.0}}]
+    assert result["checks"] == [
+        {"id": "pre_placebo", "status": "passed", "outcome": "zero_imbalance", "consequence": None},
+    ]
 
-    discovery = owner.get(f"/api/conversations/{study.conversation}/analysis-results").json()
-    assert discovery["artifacts"][0] == body["artifact"] | {"run_id": str(run), "title": "What is the effect of assignment among eligible units?"}
+    catalog = f"/api/conversations/{study.conversation}/analysis-results"
+    discovery = owner.get(catalog).json()
+    assert owner.get(catalog, params={"search": "ASSIGNMENT"}).json() == discovery
+    assert owner.get(catalog, params={"search": "%_"}).json()["artifacts"] == []
+    locator, = discovery["artifacts"]
+    assert locator.pop("published_at")
+    assert locator == body["artifact"] | {"run_id": str(run), "title": QUESTION}
     assert discovery["next_offset"] is None
     assert owner.get(location[:-1] + "2", params={"kind": KIND}).status_code == 404
     assert owner.get(location, params={"kind": "other"}).status_code == 404
@@ -295,23 +204,69 @@ def test_live_cluster_publishes_exact_result_and_scope_once(owner, monkeypatch, 
         assert other.post("/api/auth/login", json={"email": "other@example.com", "password": PASSWORD}).status_code == 200
         assert other.get(location, params={"kind": KIND}).status_code == 404
 
+    packets = []
+
+    def discuss(request):
+        packet = request.payload
+        packets.append(packet)
+        if request.response_model is Interpretation:
+            return Interpretation()
+        if not packet["analyses"]:
+            return Reply(text="Select the saved result to discuss it.")
+        handle = next(key for key, item in packet["numeric_evidence"].items() if item["reference"] == "a1.primary.estimate")
+        return Reply(text="The estimate was 6.", numbers=[{"source": handle, "value": 6}],
+                     analysis_references=["a1"], context_keys=[] if "validation_error" in packet else ["invalid.key"])
+
+    monkeypatch.setattr(model_access, "structured", discuss)
+    base = f"/api/conversations/{study.conversation}"
+    selected = {"text": "What was the estimate?", "submission_id": str(uuid4()), "expected_turn": 0, "analysis_ids": [str(run)]}
+    other = _study(owner)
+    assert owner.post(f"/api/conversations/{other.conversation}/turns", json=selected).status_code == 404
+    turn = owner.post(base + "/turns", json=selected).raise_for_status().json()
+    run_chat_turn(UUID(turn["id"]))
+    reply = owner.get(base).json()["turns"][0]["reply"]
+    assert reply["analysis_references"] == [f"analysis.{run}"]
+    assert reply["numbers"] == [{"value": 6, "source": f"analysis.{run}.primary.estimate"}]
+    assert len(packets) == 3 and "rejected_reply" in packets[-1] and str(run) not in json.dumps(packets)
     files().path(live._result_key(intent)).write_text('{"corrupt":true}')
     assert owner.get(location, params={"kind": KIND}).status_code == 503
+    unselected = {"text": f"Can you find {run}?", "submission_id": str(uuid4()), "expected_turn": 1}
+    followup = owner.post(base + "/turns", json=unselected).raise_for_status().json()
+    run_chat_turn(UUID(followup["id"]))
+    assert owner.get(base).json()["turns"][-1]["status"] == "succeeded"
+    assert packets[-1]["analyses"] == [] and packets[-1]["analysis_references"] == []
+    assert str(run) not in json.dumps(packets[-1]["history"])
     assert computations == [intent]
 
 
-def test_swapped_same_count_roster_never_dispatches(owner, monkeypatch, tmp_path):
-    study = _study(owner, swapped=True)
+@pytest.mark.parametrize(
+    ("status", "outcome", "consequence"),
+    [("adverse", "balance_caution", "Qualify interpretation"), ("inconclusive", None, "Report no corroboration")],
+)
+def test_published_diagnostic_carries_its_policy_qualification(owner, monkeypatch, tmp_path, status, outcome, consequence):
+    study = _study(owner)
     run, intent = _verified(owner, monkeypatch, study)
-    _fake_isolated_supervisor(monkeypatch, tmp_path)
+    _supervisor(monkeypatch, tmp_path, status=status, outcome=outcome)
+    live.process(intent)
+    _, body = _artifact(owner, study, run, intent)
+    assert body["result"]["checks"] == [
+        {"id": "pre_placebo", "status": status, "outcome": outcome, "consequence": consequence},
+    ]
+
+
+def test_changed_source_never_dispatches(owner, monkeypatch, tmp_path):
+    study = _study(owner)
+    run, intent = _verified(owner, monkeypatch, study)
+    (source,) = tmp_path.rglob("*.csv")
+    source.write_bytes(source.read_bytes().replace(b"A1,A", b"Z1,A"))
 
     def forbidden(*args, **kwargs):
-        pytest.fail("An invalid roster must never be sent to the trusted runner.")
+        pytest.fail("A changed frozen source must never reach the runner.")
 
     monkeypatch.setattr(runner, "prepare", forbidden)
     live.process(intent)
     execution = _execution(owner, run)
-    assert execution["state"] == "blocked" and execution["blocker"]["code"] == "roster_mismatch"
+    assert execution["state"] == "blocked" and execution["blocker"]["code"] == "source_integrity"
     assert owner.get(f"/api/conversations/{study.conversation}/analysis-results").json()["artifacts"] == []
 
 
@@ -336,8 +291,9 @@ def test_incompatible_verification_never_reads_source_rows(owner, monkeypatch, c
     elif change == "runtime":
         monkeypatch.setattr(runner, "ready", lambda: {"runtime_hash": "b" * 64})
     elif change == "gate_version":
-        profile = live.runtime.fixed_verification_profile().model_copy(update={"gate_sha256": "b" * 64})
-        monkeypatch.setattr(live.runtime, "fixed_verification_profile", lambda: profile)
+        runtime = live.runtime.experiment_program_runtime
+        profile = runtime.verification_profile().model_copy(update={"gate_sha256": "b" * 64})
+        monkeypatch.setattr(runtime, "verification_profile", lambda: profile)
     else:
         reopen = live._current
         field = {"candidate_id": uuid4()} if change == "candidate" else {"profile": None}
@@ -352,7 +308,7 @@ def test_incompatible_verification_never_reads_source_rows(owner, monkeypatch, c
     def forbidden(*_args, **_kwargs):
         pytest.fail("Incompatible verification cannot read the frozen rows or stage execution.")
 
-    monkeypatch.setattr(type(files()), "read", forbidden)
+    monkeypatch.setattr(DatasetLibrary, "read_bound_csv", forbidden)
     monkeypatch.setattr(runner, "prepare", forbidden)
     live.process(intent)
 
@@ -364,21 +320,7 @@ def test_incompatible_verification_never_reads_source_rows(owner, monkeypatch, c
 def test_missing_mandatory_live_check_blocks_every_chat_fact(owner, monkeypatch, tmp_path):
     study = _study(owner)
     run, intent = _verified(owner, monkeypatch, study)
-    _fake_isolated_supervisor(monkeypatch, tmp_path)
-    original = runner.collect
-
-    def incomplete(*args, **kwargs):
-        receipt = original(*args, **kwargs)
-        previous = receipt["files"]["live-result.json"]
-        content = json.loads(files().read(previous["key"], previous["sha256"]))
-        content["checks"] = {}
-        raw = canonical_bytes(content)
-        key = f"test-runtime/{intent}/incomplete.json"
-        files().put(key, raw)
-        receipt["files"]["live-result.json"] = {"key": key, "sha256": runner.digest(raw)}
-        return receipt
-
-    monkeypatch.setattr(runner, "collect", incomplete)
+    _supervisor(monkeypatch, tmp_path, status=None)
     live.process(intent)
     response = _execution(owner, run)
     assert response["artifact"] is None and response["blocker"]["code"] == "live_receipt_invalid"
@@ -386,8 +328,15 @@ def test_missing_mandatory_live_check_blocks_every_chat_fact(owner, monkeypatch,
 
 
 def test_old_design_authority_never_creates_live_intent(owner, monkeypatch):
-    run, intent = _verified(owner, monkeypatch, _study(owner), live_scope=False)
+    study = _study(owner)
+    run, intent = _verified(owner, monkeypatch, study, live_scope=False)
+    params = {"conversation_id": study.conversation}
+    before = owner.get(ROOT, params=params).json()["selection"]
+    assert before["context_revision_id"] == str(study.revision)
+    assert before["live_execution"] is False
     monkeypatch.setattr(settings(), "experiment_live_enabled", True)
+    after = owner.get(ROOT, params=params).json()["selection"]
+    assert after["live_execution"] is True and after["fingerprint"] != before["fingerprint"]
     assert intent is None and _execution(owner, run)["state"] == "not_authorized"
 
 
@@ -395,35 +344,52 @@ def test_terminal_design_disposition_is_visible_in_execution(owner):
     study = _study(owner)
     run_id = UUID(start(owner, study)["id"])
     with Session(engine()) as db:
-        run = ExperimentTransaction(db, files()).owned_run(study.owner, run_id)
+        transaction = ExperimentTransaction(db, files())
+        run = transaction.owned_run(study.owner, run_id)
         store = ExperimentDesignStore(db)
         version, state = store.checkpoint(run_id)
+        store.append_event(run, "proposal", "Drafted a proposal.")
+        initial = run_progress(transaction, run, None)
+        assert run_progress(transaction, run, initial) is initial
+        store.append_event(run, "proposal", "Continued the proposal.")
+        store.append_event(run, "critique", "Reviewed the proposal.")
+        store.append_event(run, "proposal", "Revisited the proposal.")
         state.phase = "stopped"
         state.disposition = DesignDisposition(kind="operational_failure", reason="The approved records could not be read.")
         store.save(run, version, state, "Recorded the final Design disposition.")
+        updated = run_progress(transaction, run, initial)
     result = _execution(owner, run_id)
     assert result == {
         "state": "blocked", "artifact": None,
         "blocker": {"code": "design_operational_failure", "detail": "The approved records could not be read."},
     }
+    response = owner.get(f"{ROOT}/{run_id}/progress")
+    assert response.headers["content-type"].startswith("text/event-stream")
+    progress = json.loads(response.text.removeprefix("data: "))
+    assert progress["terminal"] and progress["phase"] == "stopped" and progress["execution"] == result
+    journal = owner.get(f"{ROOT}/{run_id}/events").json()
+    assert progress["events"] == journal[::-1][:3]
+    assert progress["trajectory"] == updated.model_dump(mode="json")["trajectory"] == [
+        {key: journal[i][key] for key in ("sequence", "stage", "created_at", "summary")} for i in (0, 1, 3, 4, 5)
+    ]
 
 
 @pytest.mark.parametrize("when", ["queued", "completed", None])
 def test_completion_replay_and_revocation(owner, monkeypatch, tmp_path, when):
     study = _study(owner)
     run, intent = _verified(owner, monkeypatch, study)
-    computations = _fake_isolated_supervisor(monkeypatch, tmp_path)
+    computations = _supervisor(monkeypatch, tmp_path)
     if when == "queued":
         _revoke(owner, run)
         live.process(intent)
         assert not computations
     else:
         def interrupted(*args):
-            raise RuntimeError("process interrupted just before publication")
+            raise InterruptedError()
 
         with monkeypatch.context() as crash:
             crash.setattr(live, "_publish", interrupted)
-            with pytest.raises(RuntimeError, match="interrupted"):
+            with pytest.raises(InterruptedError):
                 live.process(intent)
         assert computations == [intent] and _execution(owner, run)["state"] == "completed"
         if when == "completed":
@@ -439,6 +405,14 @@ def test_completion_replay_and_revocation(owner, monkeypatch, tmp_path, when):
         assert computations == [intent]
     if when is None:
         _artifact(owner, study, run, intent)
+        base = f"/api/conversations/{study.conversation}"
+        message = {"text": "Discuss this result.", "submission_id": str(uuid4()), "expected_turn": 0, "analysis_ids": [str(run)]}
+        turn = owner.post(base + "/turns", json=message).raise_for_status().json()
+        _revoke(owner, run)
+        run_chat_turn(UUID(turn["id"]))
+        failed = owner.get(base).json()["turns"][0]
+        assert failed["status"] == "failed" and not failed["calls"] and failed["reply"] is None
+        assert owner.post(base + "/turns", json={**message, "submission_id": str(uuid4()), "expected_turn": 1}).status_code == 404
     else:
         assert _execution(owner, run)["state"] == "revoked"
         assert owner.get(f"/api/conversations/{study.conversation}/analysis-results").json()["artifacts"] == []
@@ -447,17 +421,9 @@ def test_completion_replay_and_revocation(owner, monkeypatch, tmp_path, when):
 def test_admitted_policy_is_locked_against_material_reopen(owner, monkeypatch):
     run, intent = _verified(owner, monkeypatch, _study(owner))
     assert live._admit(intent) is not None
-    with pytest.raises(DesignConflict, match="live execution was admitted"):
+    with pytest.raises(DesignConflict):
         _reopen(run)
-
-
-def _reopen(run):
-    with Session(engine()) as db:
-        design_version, checkpoint = ExperimentDesignStore(db).checkpoint(run)
-    finding = ScientificObjection(
-        evidence_key=RELATION, decision_ids=["eligibility"], explanation="Revisit timing.",
-    )
-    return register_material_finding(run, design_version, decision_frontier(checkpoint), finding)
+    assert _execution(owner, run)["state"] == "admitted"
 
 
 def test_queued_grant_fenced_when_an_affected_policy_reopens(owner, monkeypatch):
@@ -469,7 +435,7 @@ def test_queued_grant_fenced_when_an_affected_policy_reopens(owner, monkeypatch)
 
     monkeypatch.setattr(runner, "prepare", forbidden)
     live.process(intent)
-    assert _execution(owner, run)["state"] == "waiting_for_verification"
+    assert _execution(owner, run)["state"] == "blocked"
 
 
 def test_live_launch_links_only_the_exact_prior_admission(owner, monkeypatch):

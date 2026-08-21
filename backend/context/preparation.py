@@ -52,6 +52,7 @@ class ContextPreparationWorker:
         self.repository, self.model = repository, model
 
     def _persist(self, operation: Preparation) -> None:
+        operation.updated_at = now()
         self.repository.update_preparation(operation)
         self.repository.commit()
 
@@ -65,11 +66,11 @@ class ContextPreparationWorker:
         if loaded is None or loaded.status in {"succeeded", "failed"}:
             return
         operation = loaded
-        operation.status, operation.error, operation.updated_at = "running", None, now()
+        operation.status, operation.error = "running", None
         self._persist(operation)
         try:
             inputs = operation.inputs
-            if inputs.get("schema_digest", schema_digest()) != schema_digest():
+            if "schema_digest" in inputs and inputs["schema_digest"] != schema_digest():
                 raise ValueError("This preparation uses an earlier model contract. Start a new preparation.")
             extract_prompt = str(inputs.get("extract_prompt", EXTRACT))
             assess_prompt = str(inputs.get("assess_prompt", ASSESS))
@@ -124,65 +125,41 @@ class ContextPreparationWorker:
                     if operation.calls >= 4:
                         raise ValueError("Preparation reached its four-call limit. No context was replaced.")
                     operation.stage = stage
-                    operation.calls += (
-                        1  # Reserve before contacting the provider, including interrupted calls.
-                    )
-                    operation.updated_at = now()
-                    attempts = cast(list[dict[str, object]], operation.steps.get("attempts", []))
-                    operation.steps = {
-                        **operation.steps,
-                        "attempts": [
-                            *attempts,
-                            {"call": operation.calls, "stage": stage, "started_at": now().isoformat()},
-                        ],
-                    }
+                    # Reserve before contacting the provider, including interrupted calls.
+                    operation.calls += 1
+                    attempt = {"call": operation.calls, "stage": stage, "started_at": now().isoformat()}
+                    steps.setdefault("attempts", []).append(attempt)
                     self._persist(operation)
-                    attempts = cast(list[dict[str, object]], operation.steps["attempts"])
                     try:
                         result = self.model.ask(schema, system, data, str(inputs["model"]))
-                    except Exception as error:
-                        operation.steps = {
-                            **operation.steps,
-                            "attempts": [
-                                *attempts[:-1],
-                                {
-                                    **attempts[-1],
-                                    "error": str(error)[:3500],
-                                    "ended_at": now().isoformat(),
-                                },
-                            ],
-                        }
-                        self._persist(operation)
+                    except ValueError as error:
+                        # A correctable rejection is persisted with the correction below.
+                        attempt.update(error=str(error)[:3500], ended_at=now().isoformat())
                         raise
-                    operation.steps = {
-                        **operation.steps,
-                        stage: result.model_dump(mode="json"),
-                        "attempts": [*attempts[:-1], {**attempts[-1], "completed_at": now().isoformat()}],
-                    }
-                    operation.updated_at = now()
+                    steps[stage] = result.model_dump(mode="json")
+                    attempt["completed_at"] = now().isoformat()
                     self._persist(operation)
                     return result
+
+                def assess(extracted: Extraction, stage: str) -> tuple[ContextContent, Assessment]:
+                    candidate = materialize(extracted, base, sources, identity, operation.author_id)
+                    assessment = ask(stage, Assessment, assess_prompt, {
+                        **payload,
+                        "extraction_contract": Extraction.model_json_schema(),
+                        "extraction": extracted.model_dump(mode="json"),
+                    })
+                    validate_assessment(assessment, extracted, sources)
+                    return candidate, assessment
 
                 correction = operation.steps.get("validation_correction")
                 if correction is None:
                     try:
                         extracted = ask("extract", Extraction, extract_prompt, payload)
-                        candidate = materialize(extracted, base, sources, identity, operation.author_id)
-                        assessment = ask(
-                            "assess",
-                            Assessment,
-                            assess_prompt,
-                            {
-                                **payload,
-                                "extraction_contract": Extraction.model_json_schema(),
-                                "extraction": extracted.model_dump(mode="json"),
-                            },
-                        )
-                        validate_assessment(assessment, extracted, sources)
+                        candidate, assessment = assess(extracted, "assess")
                         if assessment.corrections:
                             correction = {
-                                "previous": extracted.model_dump(mode="json"),
-                                "corrections": assessment.model_dump(mode="json"),
+                                "previous": operation.steps["extract"],
+                                "corrections": operation.steps["assess"],
                             }
                     except ValueError as error:
                         correction = {
@@ -190,29 +167,19 @@ class ContextPreparationWorker:
                             "validation_errors": str(error),
                         }
                     if correction is not None:
-                        operation.steps = {**operation.steps, "validation_correction": correction}
+                        operation.steps["validation_correction"] = correction
                         self._persist(operation)
                 if correction is not None:
                     extracted = ask(
                         "correct", Extraction, extract_prompt, {**payload, "correction": correction}
                     )
-                    candidate = materialize(extracted, base, sources, identity, operation.author_id)
-                    assessment = ask(
-                        "reassess",
-                        Assessment,
-                        assess_prompt,
-                        {
-                            **payload,
-                            "extraction_contract": Extraction.model_json_schema(),
-                            "extraction": extracted.model_dump(mode="json"),
-                        },
-                    )
-                    validate_assessment(assessment, extracted, sources)
+                    candidate, assessment = assess(extracted, "reassess")
                     if assessment.corrections:
                         raise ValueError(
                             "Source assessment still found unsupported or omitted context. Review the source material and start a new preparation."
                         )
-                operation.steps = {**operation.steps, "candidate": candidate.model_dump(mode="json")}
+                content = candidate.model_dump(mode="json")
+                operation.steps["candidate"] = content
                 self._persist(operation)
                 pack = self.repository.lock_pack(version)
                 check_parent(pack, operation.base_revision_id)
@@ -224,7 +191,7 @@ class ContextPreparationWorker:
                         operation.submission_id,
                         operation.request_hash,
                         operation.author_id,
-                        candidate.model_dump(mode="json"),
+                        content,
                         [UUID(sid) for sid in cast(list[str], inputs["source_ids"])],
                         "draft",
                     ),
@@ -234,15 +201,8 @@ class ContextPreparationWorker:
                     "published",
                     record.summary.id,
                 )
-                operation.updated_at = now()
                 self._persist(operation)
-                finish(
-                    {
-                        "revision_id": str(record.summary.id),
-                        "calls": operation.calls,
-                        "content": candidate.model_dump(mode="json"),
-                    }
-                )
+                finish({"revision_id": str(record.summary.id), "calls": operation.calls, "content": content})
         except Exception as exc:
             self.repository.rollback()
             failed = self.repository.preparation(identity)
@@ -260,14 +220,8 @@ class ContextPreparationWorker:
             else:
                 message = f"Preparation failed ({type(exc).__name__}). Saved context is retained. Check worker logs and retry."
             logging.getLogger(__name__).exception("Context preparation %s failed", identity)
-            operation.status, operation.error, operation.updated_at = "failed", message, now()
-            attempts = cast(list[dict[str, object]], operation.steps.get("attempts", []))
+            operation.status, operation.error = "failed", message
+            attempts = operation.steps.get("attempts")
             if attempts and "completed_at" not in attempts[-1]:
-                operation.steps = {
-                    **operation.steps,
-                    "attempts": [
-                        *attempts[:-1],
-                        {**attempts[-1], "error": message, "ended_at": now().isoformat()},
-                    ],
-                }
+                attempts[-1].update(error=message, ended_at=now().isoformat())
             self._persist(operation)

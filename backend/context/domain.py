@@ -1,6 +1,7 @@
 """Pure edit, evidence validation, and dependency-preserving keyed reads."""
 
 from collections.abc import Mapping
+from itertools import accumulate
 from uuid import UUID, uuid5
 
 from backend.context.contracts import (
@@ -20,20 +21,27 @@ from backend.context.contracts import (
 from backend.context.selection import slot
 
 
+def line_offsets(sources: Mapping[str, str]) -> dict[str, list[int]]:
+    """Code-point boundaries in the original text, including its exact line endings."""
+    return {
+        sid: list(accumulate(map(len, text.splitlines(keepends=True)), initial=0))
+        for sid, text in sources.items()
+    }
+
+
 def validate_evidence(content: ContextContent, sources: Mapping[str, str]) -> None:
+    offsets = line_offsets(sources)
     for _, statement in statement_entries(content):
         for cite in statement.citations:
-            source = sources.get(str(cite.source_id))
-            if source is None:
+            sid = str(cite.source_id)
+            if sid not in sources:
                 raise ValueError("Citation names a source outside this revision.")
-            lines = source.splitlines(keepends=True)
-            if cite.source_line > len(lines):
+            bounds = offsets[sid]
+            if cite.source_line >= len(bounds):
                 raise ValueError("Citation line does not exist.")
-            line_start = sum(len(line) for line in lines[: cite.source_line - 1])
-            line_end = line_start + len(lines[cite.source_line - 1])
             if (
-                not (line_start <= cite.start < cite.end <= line_end)
-                or source[cite.start : cite.end] != cite.quote
+                not (bounds[cite.source_line - 1] <= cite.start < cite.end <= bounds[cite.source_line])
+                or sources[sid][cite.start : cite.end] != cite.quote
             ):
                 raise ValueError("Citation does not match the exact original source passage.")
 
@@ -82,45 +90,29 @@ def apply_edits(
                     f"{error}. For action=add select an existing collection such as dataset.qualifications, "
                     "without a statement ID or invented suffix. New statement identities are server assigned."
                 ) from error
-            sid = uuid5(revision, f"statement:{index}").hex
-            values = edit.statement.model_dump()
-            common = {key: values[key] for key in ("value", "basis", "citations", "qualifications")}
-            common.update(
-                source=source,
-                status="reviewed",
-                reason=edit.reason,
-                replaces=edit.key.rsplit(".", 1)[-1] if previous else None,
-            )
             conflicts = edit.statement.conflicts_with
             if conflicts is None and previous:
                 inherited = set(previous.conflicts_with or [])
                 inherited.update(key for key, record in entries.items() if record.status != "withdrawn"
                                  and edit.key in (record.conflicts_with or []))
                 conflicts = sorted(inherited) or None
-            common["conflicts_with"] = conflicts
-            new: Statement
+            model: type[Statement] = Statement
             if target.startswith("dataset."):
-                new = DatasetStatement(**common, column_ids=edit.statement.column_ids)
+                model = DatasetStatement
             elif target == "concepts":
-                new = Concept.model_validate({**common, "kind": edit.statement.kind})
+                model = Concept
             elif target == "relationships":
-                new = Relationship(
-                    **common,
-                    **{
-                        key: values[key]
-                        for key in (
-                            "kind",
-                            "participants",
-                            "timing",
-                            "conditions",
-                            "directness",
-                            "absence_scope",
-                        )
-                    },
-                )
-            else:
-                new = Statement(**common)
-            container[sid] = new
+                model = Relationship
+            values = edit.statement.model_dump(include=set(model.model_fields))
+            values.update(
+                source=source,
+                status="reviewed",
+                reason=edit.reason,
+                replaces=edit.key.rsplit(".", 1)[-1] if previous else None,
+                conflicts_with=conflicts,
+            )
+            sid = uuid5(revision, f"statement:{index}").hex
+            container[sid] = model.model_validate(values)
         elif edit.statement is not None:
             raise ValueError("This action does not accept replacement content.")
         if previous:
@@ -147,6 +139,22 @@ def revise_content(
     content = apply_edits(content, edits, author, revision)
     if question is None:
         return content
+    selection = resolve_question(content, question, edits, revision)
+    content.analysis_brief = AppliedQuestion(
+        **selection.model_dump(),
+        source=SourceReference(kind="review", id=revision, author_id=author, text=source_text[:10000]),
+    )
+    return content
+
+
+def resolve_question(
+    content: ContextContent, question: QuestionSelection, edits: list[ContextEdit], revision: UUID,
+) -> QuestionSelection:
+    if not question.question.strip():
+        raise ValueError("Write a question before applying it.")
+    columns = set(question.outcome_columns) | {cid for exposure in question.exposures for cid in exposure.column_ids}
+    if not columns <= content.columns.keys():
+        raise ValueError("Question columns must belong to the selected dataset.")
     entries = dict(statement_entries(content))
 
     def resolve(key: str) -> str:
@@ -155,7 +163,7 @@ def revise_content(
             raise ValueError("The applied question must reference exact context statements that still exist.")
         return selected
 
-    content.analysis_brief = AppliedQuestion(
+    return QuestionSelection(
         question=question.question,
         outcome_columns=question.outcome_columns,
         evidence=QuestionEvidence(
@@ -168,6 +176,4 @@ def revise_content(
             "source_keys": [resolve(key) for key in item.source_keys],
         }) for item in question.exposures],
         optional_unknowns=question.optional_unknowns,
-        source=SourceReference(kind="review", id=revision, author_id=author, text=source_text[:10000]),
     )
-    return content

@@ -3,29 +3,15 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StrictInt
+from pydantic import Field
 
-from backend.analysis_run.coding_contracts import CodingBlocker
-from backend.analysis_run.contracts import Contract, Fingerprint, UtcTime
+from backend.analysis_run.coding_contracts import CodingBlocker, CodingState
+from backend.analysis_run.contracts import Contract, Fingerprint, RunEvent, UtcTime
+from backend.analysis_run.design_contracts import Coverage, DesignPhase, DesignStage
 from backend.analysis_run.policy import ResultDimension
 from backend.analysis_run.program_contracts import ResultCell
 
 ARTIFACT_KIND: Literal["verified-experiment-result"] = "verified-experiment-result"
-ROSTER_TITLE = "Pinned eligible roster manifest"
-
-
-class RosterManifest(Contract):
-    schema_version: Literal[1]
-    eligible_membership_sha256: Fingerprint
-    eligible_rows: Annotated[StrictInt, Field(ge=4)]
-    cluster_count: Literal[4]
-    assigned_count: Literal[2]
-
-
-class RosterBinding(Contract):
-    source_id: UUID
-    source_sha256: Fingerprint
-    manifest: RosterManifest
 
 
 class LiveGrant(Contract):
@@ -39,25 +25,6 @@ class LiveGrant(Contract):
     requirements_sha256: Fingerprint
     runtime_sha256: Fingerprint
     verification_sha256: Fingerprint
-    roster: RosterBinding | None = None
-
-
-class ExactRatio(Contract):
-    numerator: Annotated[str, Field(pattern=r"^(?:0|-?[1-9][0-9]*)$", max_length=4096)]
-    denominator: Annotated[str, Field(pattern=r"^[1-9][0-9]*$", max_length=4096)]
-
-
-class ExactStatistic(Contract):
-    effect: ExactRatio
-    p_value: ExactRatio
-
-
-class ResultPopulation(Contract):
-    source_rows: Annotated[int, Field(ge=4)]
-    eligible_rows: Annotated[int, Field(ge=4)]
-    excluded_rows: Annotated[int, Field(ge=0)]
-    cluster_count: Literal[4]
-    assigned_count: Literal[2]
 
 
 class PublishedCheck(Contract):
@@ -65,14 +32,6 @@ class PublishedCheck(Contract):
     status: Literal["passed", "adverse", "inconclusive"]
     outcome: str | None
     consequence: str | None
-
-
-class VerifiedResult(Contract):
-    primary: ExactStatistic
-    placebo: ExactStatistic
-    checks: list[PublishedCheck]
-    scope: ResultPopulation
-    units: str
 
 
 class PublishedResult(Contract):
@@ -84,8 +43,16 @@ class PublishedResult(Contract):
     cells: list[ResultCell]
 
 
+class WithheldResult(Contract):
+    id: str
+    effect_id: str
+    check_ids: list[str]
+    reason: str
+
+
 class PolicyAggregate(Contract):
-    schema_version: Literal[2] = 2
+    schema_version: Literal[2, 3] = 2
+    withheld: list[WithheldResult] = Field(default_factory=list, exclude_if=lambda value: not value)
     source_rows: int
     results: list[PublishedResult]
     checks: list[PublishedCheck]
@@ -110,6 +77,7 @@ class ArtifactLocator(Contract):
 class RunArtifactLocator(ArtifactLocator):
     run_id: UUID
     title: str
+    published_at: UtcTime
 
 
 class ArtifactDiscovery(Contract):
@@ -119,7 +87,7 @@ class ArtifactDiscovery(Contract):
 
 class VerifiedArtifact(Contract):
     artifact: ArtifactLocator
-    result: VerifiedResult | PolicyAggregate
+    result: PolicyAggregate
 
 
 ExecutionState = Literal[
@@ -132,3 +100,24 @@ class ExecutionView(Contract):
     state: ExecutionState
     artifact: ArtifactLocator | None = None
     blocker: CodingBlocker | None = None
+
+
+class RunTransition(Contract):
+    summary: str
+    sequence: int
+    stage: str
+    created_at: UtcTime
+
+
+class RunProgress(Contract):
+    run_id: UUID
+    design: DesignStage
+    phase: DesignPhase | None
+    coverage: Coverage
+    coding: CodingState
+    attempt: int | None
+    execution: ExecutionView
+    reason: str | None
+    trajectory: list[RunTransition]
+    events: list[RunEvent]
+    terminal: bool

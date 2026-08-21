@@ -13,6 +13,7 @@ from backend.auth import Db, Principal
 from backend.config import settings
 from backend.context.application import ContextLibrary
 from backend.context.contracts import (
+    ContextStatus,
     PreparationView,
     PrepareInput,
     RetrievedContext,
@@ -40,11 +41,15 @@ def router(
     Version = Annotated[DatasetVersionRef, Depends(owned)]
     Context = Annotated[ContextLibrary, Depends(context_library)]
 
-    @router.get("", response_model=WorkspaceView)
+    @router.get("")
     def workspace(version: Version, context: Context) -> WorkspaceView:
         return context.workspace(version)
 
-    @router.post("/sources", response_model=SourceView, status_code=201)
+    @router.get("/status")
+    def status(version: Version, context: Context) -> ContextStatus:
+        return context.status(version.id)
+
+    @router.post("/sources", status_code=201)
     def upload(
         version: Version,
         db: Db,
@@ -68,7 +73,7 @@ def router(
         finally:
             file.file.close()
 
-    @router.get("/sources/{source_id}", response_model=SourceText)
+    @router.get("/sources/{source_id}")
     def read_source(source_id: UUID, version: Version, context: Context) -> SourceText:
         return context.source_text(version.id, source_id)
 
@@ -81,33 +86,33 @@ def router(
             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"},
         )
 
-    @router.post("/preparations", response_model=PreparationView, status_code=202)
+    @router.post("/preparations", status_code=202)
     def prepare(body: PrepareInput, version: Version, db: Db, context: Context) -> PreparationView:
         operation = context.prepare(version, body)
         db.commit()
         return operation
 
-    @router.get("/preparations/{preparation_id}", response_model=PreparationView)
+    @router.get("/preparations/{preparation_id}")
     def preparation(preparation_id: UUID, version: Version, context: Context) -> PreparationView:
         return context.preparation(version.id, preparation_id)
 
-    @router.post("/preparations/{preparation_id}/retry", response_model=PreparationView, status_code=202)
+    @router.post("/preparations/{preparation_id}/retry", status_code=202)
     def retry(preparation_id: UUID, version: Version, db: Db, context: Context) -> PreparationView:
         operation = context.retry_preparation(version.id, preparation_id)
         db.commit()
         return operation
 
-    @router.get("/revisions/{revision_id}", response_model=RevisionView)
+    @router.get("/revisions/{revision_id}")
     def revision(revision_id: UUID, version: Version, context: Context) -> RevisionView:
         return context.revision(version.id, revision_id)
 
-    @router.post("/revisions", response_model=RevisionView, status_code=201)
+    @router.post("/revisions", status_code=201)
     def save(body: SaveInput, version: Version, db: Db, context: Context) -> RevisionView:
         revision = context.save_revision(version, body)
         db.commit()
         return revision
 
-    @router.get("/revisions/{revision_id}/read", response_model=RetrievedContext)
+    @router.get("/revisions/{revision_id}/read")
     def read(
         revision_id: UUID,
         version: Version,

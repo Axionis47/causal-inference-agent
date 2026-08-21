@@ -2,6 +2,7 @@ import csv
 import io
 import math
 import re
+from array import array
 from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -50,6 +51,23 @@ def column_representations(content: bytes, columns: tuple[str, ...]) -> dict[str
 
 def csv_rows(content: bytes) -> Iterator[list[str]]:
     return csv.reader(io.StringIO(content.decode("utf-8-sig"), newline=""), strict=True)
+
+
+class CsvPreview:
+    """Index logical record boundaries, including quoted fields with embedded newlines."""
+
+    def __init__(self, content: bytes):
+        self.text = content.decode("utf-8-sig")
+        stream = io.StringIO(self.text, newline="")
+        # Entry zero is the end of the header and the start of the first data record.
+        self.offsets = array("I", (stream.tell() for _ in csv.reader(stream, strict=True)))
+
+    def rows(self, start: int, size: int) -> list[list[str]]:
+        last = len(self.offsets) - 1
+        if start >= last:
+            return []
+        page = self.text[self.offsets[start]:self.offsets[min(start + size, last)]]
+        return list(csv.reader(io.StringIO(page, newline=""), strict=True))
 
 
 def inspect_csv(content: bytes, limits: CsvLimits) -> CsvInfo:

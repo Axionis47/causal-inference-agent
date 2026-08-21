@@ -1,20 +1,19 @@
 """Project verified, conversation-bound Analysis Run results into Chat."""
 
-from fractions import Fraction
 from uuid import UUID
 
 from sqlalchemy import Select, and_, select
 from sqlalchemy.orm import Session
 
 from backend.analysis_run.design_contracts import PolicyRecord
-from backend.analysis_run.live_contracts import ARTIFACT_KIND, PolicyAggregate, VerifiedResult
+from backend.analysis_run.live_contracts import ARTIFACT_KIND, PolicyAggregate
 from backend.handoffs import AnalysisBinding, AnalysisMaterial
 from backend.integration import experiment_live
-from backend.integration.analysis_run import ExperimentTransaction
-from backend.integration.context import revision_questions
+from backend.integration.analysis_run import ExperimentTransaction, run_titles
 from backend.models import (
     ExperimentArtifact,
     ExperimentCandidate,
+    ExperimentDesignState,
     ExperimentLiveIntent,
     ExperimentLiveRevocation,
     ExperimentPolicy,
@@ -39,13 +38,7 @@ def _published(conversation: UUID) -> Select[ExperimentArtifact, ExperimentRun, 
     )
 
 
-def _facts(result: VerifiedResult | PolicyAggregate) -> dict[str, float]:
-    if isinstance(result, VerifiedResult):
-        return {
-            f"{label}.{metric}": float(Fraction(int(value.numerator), int(value.denominator)))
-            for label, statistic in (("primary", result.primary), ("placebo", result.placebo))
-            for metric, value in (("effect", statistic.effect), ("p_value", statistic.p_value))
-        }
+def _facts(result: PolicyAggregate) -> dict[str, float]:
     facts: dict[str, float] = {"source_rows": float(result.source_rows)}
     for part in result.results:
         for cell in part.cells:
@@ -56,54 +49,45 @@ def _facts(result: VerifiedResult | PolicyAggregate) -> dict[str, float]:
     return facts
 
 
-def views(
-    db: Session, conversation: UUID, identities: list[UUID], bindings: dict[str, AnalysisBinding] | None,
-) -> list[AnalysisMaterial]:
-    if bindings is None or not identities:
-        return []
-    result = []
-    rows = list(db.execute(_published(conversation).where(ExperimentRun.id.in_(identities))))
-    questions = revision_questions(db, {run.context_revision_id for _, run, _ in rows})
-    for artifact, run, policy in rows:
-        bound = bindings.get(str(run.id))
-        if bound is None or bound["snapshot_hash"] != policy.digest or bound["result_hash"] != artifact.sha256:
-            continue
-        verified = experiment_live.open_artifact(
-            ExperimentTransaction(db, files()), run.owner_id, conversation, run.id, artifact.id, artifact.version, ARTIFACT_KIND,
-        )
-        stored = PolicyRecord.model_validate(policy.record)
-        science = stored.scientific_policy
-        result.append(AnalysisMaterial(
-            run.id, questions[run.context_revision_id], bound, {
-                "effect": [item.model_dump(mode="json") for item in science.effects],
-                "assumptions": [claim.statement for claim in science.claims if claim.basis == "conditional_assumption"],
-                "methods": [step.method.definition for step in science.steps if step.purpose == "primary"],
-                "policy_digest": stored.digest,
-            },
-            {"facts": _facts(verified.result), "verified_result": verified.result.model_dump(mode="json")},
-        ))
-    return result
-
-
 class ConversationAnalysisDiscussion:
     def __init__(self, db: Session):
         self.db = db
 
-    def capture(self, conversation_id: UUID) -> dict[str, AnalysisBinding]:
+    def capture(
+        self, conversation_id: UUID, identities: list[UUID], *, lock: bool = False
+    ) -> dict[str, AnalysisBinding]:
+        if not identities:
+            return {}
+        if lock:
+            # Serialize final publication with revocation, then check visibility on a fresh snapshot.
+            self.db.execute(
+                select(ExperimentDesignState.run_id)
+                .join(ExperimentRun, ExperimentRun.id == ExperimentDesignState.run_id)
+                .where(ExperimentRun.conversation_id == conversation_id, ExperimentRun.id.in_(identities))
+                .order_by(ExperimentDesignState.run_id)
+                .with_for_update(read=True, of=ExperimentDesignState)
+            ).all()
+        query = _published(conversation_id).where(ExperimentRun.id.in_(identities))
         return {
-            str(run.id): {"snapshot_hash": policy.digest, "result_hash": artifact.sha256, "status": "published"}
-            for artifact, run, policy in self.db.execute(_published(conversation_id))
+            str(run): {"snapshot_hash": digest, "result_hash": checksum, "status": "published"}
+            for run, digest, checksum in self.db.execute(
+                query.with_only_columns(ExperimentRun.id, ExperimentPolicy.digest, ExperimentArtifact.sha256)
+            )
         }
 
     def views(
-        self, conversation_id: UUID, identities: list[UUID], bindings: dict[str, AnalysisBinding] | None,
+        self, conversation_id: UUID, identities: list[UUID], bindings: dict[str, AnalysisBinding],
     ) -> list[AnalysisMaterial]:
-        if bindings is None or not identities:
+        if not identities:
             return []
-        result = []
-        rows = list(self.db.execute(_published(conversation_id).where(ExperimentRun.id.in_(identities))))
-        questions = revision_questions(self.db, {run.context_revision_id for _, run, _ in rows})
-        for artifact, run, policy in rows:
+        result = {}
+        titles = run_titles()
+        query = (
+            _published(conversation_id).where(ExperimentRun.id.in_(identities))
+            .join(titles, titles.c.id == ExperimentRun.id)
+            .add_columns(titles.c.title)
+        )
+        for artifact, run, policy, question in self.db.execute(query):
             bound = bindings.get(str(run.id))
             if bound is None or bound["snapshot_hash"] != policy.digest or bound["result_hash"] != artifact.sha256:
                 continue
@@ -112,13 +96,12 @@ class ConversationAnalysisDiscussion:
             )
             stored = PolicyRecord.model_validate(policy.record)
             science = stored.scientific_policy
-            result.append(AnalysisMaterial(
-                run.id, questions[run.context_revision_id], bound, {
+            result[run.id] = AnalysisMaterial(
+                run.id, question, bound, {
                     "effect": [item.model_dump(mode="json") for item in science.effects],
                     "assumptions": [claim.statement for claim in science.claims if claim.basis == "conditional_assumption"],
                     "methods": [step.method.definition for step in science.steps if step.purpose == "primary"],
-                    "policy_digest": stored.digest,
                 },
                 {"facts": _facts(verified.result), "verified_result": verified.result.model_dump(mode="json")},
-            ))
-        return result
+            )
+        return [result[identity] for identity in identities if identity in result]

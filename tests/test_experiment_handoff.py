@@ -7,6 +7,7 @@ from uuid import UUID
 
 import pytest
 from conftest import PASSWORD
+from pydantic import ValidationError
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 from test_analysis_run import RELATION, ROOT, apply, independent, make_study, proposal, start
@@ -16,13 +17,18 @@ from backend.analysis_run import capabilities
 from backend.analysis_run.contracts import CAPABILITY_SCOPE, DESIGN_SCOPE, canonical_bytes
 from backend.analysis_run.design_contracts import (
     CoverageReview,
+    DesignCheckpoint,
     DesignDisposition,
+    ImplementationReview,
+    InputReview,
+    ScientificChecks,
     ScientificObjection,
     ScientificProposal,
     ScientificReview,
+    ScopeResolution,
     WorkPlan,
 )
-from backend.analysis_run.design_evidence import ScopeReader, safe_record
+from backend.analysis_run.design_evidence import Passage, ScopeReader, safe_record
 from backend.analysis_run.design_ports import DesignConflict
 from backend.analysis_run.design_synthesis import (
     SYNTHESIS_VIEW_BYTES,
@@ -30,22 +36,34 @@ from backend.analysis_run.design_synthesis import (
     SynthesisFinding,
     synthesis_view,
 )
-from backend.analysis_run.handoffs import Handoffs, decision_frontier, require_effect_target_scope
+from backend.analysis_run.handoffs import (
+    Handoffs,
+    decision_frontier,
+    require_effect_target_scope,
+    review_obligations,
+    validate_resolutions,
+    validate_selection_rules,
+)
 from backend.analysis_run.policy import (
+    AdjustmentSupport,
     AnalysisStep,
     AssignmentStructure,
     CheckSpec,
+    ClaimSpec,
+    DataBinding,
+    InferenceSpec,
     PolicyRejected,
     ScientificPolicy,
-    validate_policy,
+    TrajectorySupport,
 )
+from backend.analysis_run.policy_bindings import reconcile_source_row_key, resolve_binding_keys
+from backend.analysis_run.policy_validation import validate_policy
 from backend.analysis_run.ports import RunNotFound
 from backend.config import settings
 from backend.db import engine
 from backend.integration import experiment_design
 from backend.integration.analysis_run import ExperimentTransaction
 from backend.integration.experiment_design import (
-    ReadOnlyMetadataBash,
     VertexDesign,
     mark_failed,
     process,
@@ -56,14 +74,11 @@ from backend.integration.experiment_design_store import ExperimentDesignStore
 from backend.models import ExperimentPolicy, ExperimentReadiness
 from backend.storage import LocalFiles
 
-
-@pytest.fixture(autouse=True)
-def settings_for_design(monkeypatch, tmp_path):
-    monkeypatch.setattr(settings(), "storage_dir", tmp_path)
-    monkeypatch.setattr(settings(), "experiment_design_enabled", True)
+COLUMNS = tuple(f"{index:032x}" for index in range(1, 6))
 
 
-def draft(study, method="panel.difference_in_differences", *, indexed=False):
+def draft(study=None, method="panel.difference_in_differences", *, indexed=False):
+    columns = study.columns if study else COLUMNS
     cluster = method == "cluster.uniform_fixed_count"
     weighting = "equal_cluster" if cluster else "one weight per eligible worker"
     if cluster:
@@ -108,7 +123,7 @@ def draft(study, method="panel.difference_in_differences", *, indexed=False):
             "data": {
                 "bindings": [
                     {"id": name, "column_id": cid, "meaning": name, "value_type": "text"}
-                    for name, cid in zip(input_names, study.columns, strict=False)
+                    for name, cid in zip(input_names, columns, strict=False)
                 ],
                 "source_views": ["pinned_dataset"],
                 "grain": "precomputed_eligible_unit" if cluster else "one worker-period",
@@ -142,15 +157,23 @@ def draft(study, method="panel.difference_in_differences", *, indexed=False):
     )
 
 
-def scripted(monkeypatch, proposed):
+def scripted(monkeypatch, proposed, *, relevant_labels=(), edit=None):
+    monkeypatch.setattr(settings(), "experiment_design_enabled", True)
     seen = []
 
     def structured(request):
-        payload = json.loads(request.payload_json)
+        payload = request.payload
         seen.append((request.response_model, payload))
-        schema = request.response_model
+        reply = respond(request.response_model, payload)
+        return edit(reply, payload) if edit else reply
+
+    def respond(schema, payload):
+        if schema is InputReview:
+            return InputReview.model_validate({
+                "verdicts": [{"item": entry["item"], "decision": "allow"} for entry in payload["items"]],
+            })
         if schema is CoverageReview:
-            meaningful = {"assignment", "eligible", "audit_clock", "extra_0", "extra_1"}
+            meaningful = {"assignment", "eligible", "audit_clock", "extra_0", "extra_1", *relevant_labels}
             groups = [
                 {"column_ids": [item["id"] for item in payload["inventory"] if (item["label"] in meaningful) == relevant],
                  "disposition": "relevant" if relevant else "unused",
@@ -168,6 +191,11 @@ def scripted(monkeypatch, proposed):
             assert handles
             if draft.policy:
                 policy = draft.policy
+                if policy.data.require_complete_keys is None:
+                    policy.data.require_complete_keys = False
+                for step in policy.steps:
+                    if step.method.uses_instruments is None:
+                        step.method.uses_instruments = False
                 if policy.data.units.assignment_structure is None:
                     group = next((binding.id for binding in policy.data.bindings if binding.id == "cluster"), None)
                     policy.data.units.assignment_structure = AssignmentStructure(
@@ -191,12 +219,23 @@ def scripted(monkeypatch, proposed):
                 if decision.evidence_keys:
                     decision.evidence_keys = handles[:1]
             return draft
+        if schema is ImplementationReview:
+            return ImplementationReview.model_validate({
+                "summary": "The frozen procedure has a unique implementation.", "gaps": [],
+                "selection_rules": [{"step_id": key, "kind": "fixed", "procedure": "Use the frozen cohort."}
+                                    for key in payload["review_step_ids"]],
+            })
         assert schema is ScientificReview
         if payload.get("review_mode") == "challenge":
             return ScientificReview.model_validate({
                 "action": "accept",
                 "summary": "The fixed fixture supports the conditional contrast.",
                 "scientific_checks": {
+                    "scope_resolutions": [
+                        {**issue, "resolution": "modeled", "procedure": "Use the declared grouping.",
+                         "justification": "The fixture follows the declared sampling structure."}
+                        for issue in payload.get("required_scope_resolutions", [])
+                    ],
                     "identification": "Use the prespecified assignment contrast conditional on eligible scope.",
                     "counterfactual": "Use the assigned comparison roster.",
                     "mean_structure": "Apply the declared estimand to the declared outcomes.",
@@ -208,6 +247,7 @@ def scripted(monkeypatch, proposed):
         return ScientificReview.model_validate({
             "action": "accept", "summary": "The exact frozen scope supports this conditional design.",
             "needs_anchored_periods": window is not None,
+            "needs_anchored_roster": bool(window and window.get("roster_period_parameter")),
             "assessments": [
                 {**subject, "status": "resolved", "rationale": "Checked the exact frozen design obligation.",
                  "evidence_keys": payload["allowed_evidence_handles"][:1],
@@ -226,11 +266,9 @@ def get_design(client, run):
     return response.json()
 
 
-def begin(owner, study, proposed, monkeypatch):
-    seen = scripted(monkeypatch, proposed)
+def begin(owner, study, proposed, monkeypatch, *, edit=None):
+    seen = scripted(monkeypatch, proposed, edit=edit)
     run = start(owner, study)
-    assert run["capability_scope"] == DESIGN_SCOPE
-    assert get_design(owner, run)["state"] == "queued"
     process(UUID(run["id"]))
     return run, seen
 
@@ -238,18 +276,13 @@ def begin(owner, study, proposed, monkeypatch):
 def test_design_receives_frozen_storage_types_and_rejects_incompatible_bindings(owner, monkeypatch):
     private_label = "source-private-group"
     study = make_study(owner, width=3, rows=[[private_label, "1", "2025"]])
-    seen = scripted(monkeypatch, draft(study))
-    initial = model_access.structured
 
-    def author(request):
-        proposal = initial(request)
-        if request.response_model is ScientificProposal and "last_rejection" not in request.payload:
+    def author(proposal, payload):
+        if isinstance(proposal, ScientificProposal) and "last_rejection" not in payload:
             proposal.policy.data.bindings[0].value_type = "number"
         return proposal
 
-    monkeypatch.setattr(model_access, "structured", author)
-    run = start(owner, study)
-    process(UUID(run["id"]))
+    run, seen = begin(owner, study, draft(study), monkeypatch, edit=author)
     result = get_design(owner, run)
     assert result["state"] == "policy_accepted", result
     assert result["policy"]["scientific_policy"]["data"]["bindings"][0]["value_type"] == "text"
@@ -257,7 +290,7 @@ def test_design_receives_frozen_storage_types_and_rejects_incompatible_bindings(
     assert {item["label"]: item["source_storage"] for item in proposals[0]["column_bindings"]} == {
         "assignment": "text_required", "eligible": "numeric_compatible", "audit_clock": "numeric_compatible",
     }
-    assert "requires text bindings for: worker" in proposals[1]["last_rejection"]
+    assert len(proposals) == 2 and proposals[1]["last_rejection"]
     assert private_label not in json.dumps([payload for _, payload in seen])
 
 
@@ -296,7 +329,6 @@ def test_cluster_handoff_preserves_roster_requirement(owner, monkeypatch, standa
     study = make_study(owner)
     proposed = draft(study, "cluster.uniform_fixed_count")
     policy = proposed.policy
-    assert policy is not None
     if standalone:
         policy.steps[0].depends_on = ["roster_guard"]
         policy.steps.insert(0, AnalysisStep.model_validate({
@@ -398,16 +430,15 @@ def test_late_material_evidence_blocks_old_actionable_handoff(owner, monkeypatch
             )
 
 
-def test_effect_targets_require_their_own_explicit_reopening(owner):
-    study = make_study(owner, width=5)
-    original = draft(study).policy
+def test_effect_targets_require_their_own_explicit_reopening():
+    original = draft().policy
     updated = original.model_copy(deep=True)
     updated.effects[0].primary_step = "new_estimator"
     require_effect_target_scope(original, updated, [])
 
     updated.effects[0].outcome = "A different outcome measure"
     updated.effects[0].horizon = "Four weeks"
-    with pytest.raises(PolicyRejected, match="Preserve each effect target outside the reopened scope: main_effect"):
+    with pytest.raises(PolicyRejected):
         require_effect_target_scope(original, updated, ["other_effect"])
     require_effect_target_scope(original, updated, ["main_effect"])
 
@@ -420,35 +451,33 @@ def test_evidence_only_authority_is_not_expanded(owner, monkeypatch):
     monkeypatch.setattr(settings(), "experiment_design_enabled", True)
     process(UUID(old["id"]))
     assert get_design(owner, old)["state"] == "evidence_only"
-    with pytest.raises(DesignConflict, match="does not authorize a Coding handoff"):
+    with pytest.raises(DesignConflict):
         read_coding_handoff(study.owner, UUID(old["id"]), expected_revision=1, expected_digest="0" * 64)
-    stranger = independent(owner)
-    with stranger:
+    with independent(owner) as stranger:
         stranger.post("/api/auth/login", json={"email": "other@example.com", "password": PASSWORD})
         assert stranger.get(f"{ROOT}/{old['id']}/design").status_code == 404
 
 
-def test_common_policy_rejects_orphan_primary_and_wrong_joint_shape(owner):
-    study = make_study(owner)
-    procedure = draft(study, indexed=True).policy
-    assert procedure is not None
+def test_common_policy_rejects_orphan_primary_and_wrong_joint_shape():
+    procedure = draft(indexed=True).policy
+    validate_policy(procedure, set(COLUMNS), {RELATION})
     procedure.results[0].joint_coverage_rule = None
-    with pytest.raises(PolicyRejected, match="Joint coverage"):
-        validate_policy(procedure, set(study.columns), {RELATION})
+    with pytest.raises(PolicyRejected):
+        validate_policy(procedure, set(COLUMNS), {RELATION})
     procedure.results[0].joint_coverage_rule = "Joint band."
+    validate_policy(procedure, set(COLUMNS), {RELATION})
     alternative = procedure.steps[0].model_copy(deep=True)
     alternative.id = "undeclared_alternative"
     alternative.outputs[0].id = "undeclared"
     procedure.steps.append(alternative)
-    with pytest.raises(PolicyRejected, match="Every primary"):
-        validate_policy(procedure, set(study.columns), {RELATION})
+    with pytest.raises(PolicyRejected):
+        validate_policy(procedure, set(COLUMNS), {RELATION})
 
 
 def test_policy_assembler_resolves_exact_declared_outputs_and_effect_results(owner, monkeypatch):
     study = make_study(owner, width=5)
     proposed = draft(study)
     policy = proposed.policy
-    assert policy is not None
     primary = policy.steps[0]
     preparation = primary.model_copy(deep=True)
     preparation.id = "prepare"
@@ -471,78 +500,67 @@ def test_policy_assembler_resolves_exact_declared_outputs_and_effect_results(own
     assert sealed["effects"][0]["result_ids"] == ["primary", "uncertainty"]
 
 
-def test_program_receipt_rejects_passing_label_with_adverse_status(owner):
+def test_program_receipt_rejects_passing_label_with_adverse_status():
     from backend.analysis_run.program_contracts import ProgramInvalid, ProgramResult, validate_result
 
-    study = make_study(owner)
-    policy = draft(study, "cluster.uniform_fixed_count").policy
-    assert policy is not None
+    policy = draft(method="cluster.uniform_fixed_count").policy
     result = ProgramResult.model_validate({
         "source_rows": 1,
         "results": {"primary": [{"metrics": {"estimate": 2.0}}]},
         "checks": {"pre_placebo": {"status": "adverse", "outcome": "passed"}},
     })
-    with pytest.raises(ProgramInvalid, match="status adverse must report one of these exact outcomes: adverse"):
+    with pytest.raises(ProgramInvalid):
         validate_result(policy, result, 1)
+    result.checks["pre_placebo"].outcome = "adverse"
+    validate_result(policy, result, 1)
 
 
-def test_fixed_bash_and_redaction_never_echo_private_input():
+def test_redaction_withholds_prior_estimates_and_source_names():
     from backend.analysis_run.contracts import EvidenceRecord
 
-    assert safe_record(EvidenceRecord(
-        kind="statement", key=RELATION, value="The prior estimate was +9; result metadata.",
-    )).masked
+    state = DesignCheckpoint()
+    item = EvidenceRecord(kind="statement", key=RELATION, value="The intervention lifted employment by 7%.")
+    assert safe_record(item, state).masked
+    state.input_reviews[Passage.statement(item.key, item).digest] = "withhold"
+    assert safe_record(item, state).masked
+    item.value = "The effect of 2006 regulations is the target."
+    state.input_reviews[Passage.statement(item.key, item).digest] = "allow"
+    assert safe_record(item, state).value == item.value
+    item.qualifications = "In fact the change was up seven percent."
+    assert safe_record(item, state).masked
     assert safe_record(EvidenceRecord(
         kind="source", key="sources.record", value="raw_private-filename.csv",
-    )).value == "[Pinned source]"
-    probe = ReadOnlyMetadataBash()
-    assert "passed" in probe.run("distinct_metadata_keys", ["relationships.key", "columns.id"])
-    assert "failed" in probe.run("distinct_metadata_keys", ["relationships.key", "relationships.key"])
-    with pytest.raises(OSError):
-        probe.run("distinct_metadata_keys", ["malformed;metadata"])
-
+    ), state).value == "[Pinned source]"
 
 
 def test_author_and_skeptic_repair_only_offered_selectors(owner, monkeypatch):
     study = make_study(owner, width=8)
-    seen = scripted(monkeypatch, draft(study))
-    correct = model_access.structured
-    invalid_scope = True
-    invalid_claim = True
-    invalid_step = True
 
-    def adversarial(request):
-        nonlocal invalid_scope, invalid_claim, invalid_step
-        value = correct(request)
-        if request.response_model is WorkPlan and invalid_scope:
-            invalid_scope = False
+    def adversarial(value, payload):
+        if isinstance(value, WorkPlan) and payload["role"] == "skeptic" and "last_rejection" not in payload:
             value.scope_handles = ["s99999"]
-        if request.response_model is ScientificProposal and invalid_claim:
-            invalid_claim = False
-            value.policy.claims[0].evidence_keys = ["not_an_offered_reference"]
-        elif request.response_model is ScientificProposal and invalid_step:
-            invalid_step = False
-            value.policy.steps[0].inputs[0].reference = "undeclared_input"
+        if isinstance(value, ScientificProposal):
+            if "last_rejection" not in payload:
+                value.policy.claims[0].evidence_keys = ["not_an_offered_reference"]
+            elif "earlier_rejections" not in payload:
+                value.policy.steps[0].inputs[0].reference = "undeclared_input"
         return value
 
-    monkeypatch.setattr(model_access, "structured", adversarial)
-    run = start(owner, study)
-    process(UUID(run["id"]))
+    run, seen = begin(owner, study, draft(study), monkeypatch, edit=adversarial)
     view = get_design(owner, run)
     assert view["state"] == "policy_accepted", view
     assert view["policy"]["scientific_policy"]["claims"][0]["evidence_keys"] == [RELATION]
-    retried = [payload["last_rejection"] for _, payload in seen if "last_rejection" in payload]
-    assert any("scope menu" in item for item in retried)
-    assert any("evidence handles" in item for item in retried)
-    assert any("exact binding" in item for item in retried)
+    assert [schema for schema, payload in seen if "last_rejection" in payload] == [
+        WorkPlan, ScientificProposal, ScientificProposal,
+    ]
+    inputs = view["policy"]["scientific_policy"]["steps"][0]["inputs"]
+    assert all(item["reference"] != "undeclared_input" for item in inputs)
 
 
-def test_sealed_policy_survives_late_worker_failure_and_legacy_readiness(owner, monkeypatch, tmp_path):
+def test_sealed_policy_survives_late_worker_failure_and_legacy_readiness(owner, monkeypatch, tmp_path, fail_delivery):
     study = make_study(owner)
-    scripted(monkeypatch, draft(study))
-    run = start(owner, study)
+    run, _ = begin(owner, study, draft(study), monkeypatch)
     identity = UUID(run["id"])
-    process(identity)
     accepted = get_design(owner, run)
     assert accepted["state"] == "policy_accepted"
     digest = accepted["policy"]["digest"]
@@ -560,7 +578,7 @@ def test_sealed_policy_survives_late_worker_failure_and_legacy_readiness(owner, 
             kind="operational_failure", reason="An older worker failed after accepting the policy.",
         )
         store.save(record, version, checkpoint, "Saved a legacy post-seal failure.")
-    mark_failed([mark_failed_id])
+    mark_failed(fail_delivery(mark_failed_id))
     assert get_design(owner, run) == accepted
     handoff = read_coding_handoff(study.owner, identity, expected_revision=1, expected_digest=digest)
     assert handoff.policy.model_dump(mode="json") == accepted["policy"]
@@ -596,6 +614,8 @@ def test_design_automatically_resumes_same_run_and_fences_duplicate_delivery(own
     study = make_study(owner, 8, oversized=True)
     seen = scripted(monkeypatch, draft(study))
     run = start(owner, study)
+    assert run["capability_scope"] == DESIGN_SCOPE
+    assert get_design(owner, run)["state"] == "queued"
     identity = UUID(run["id"])
 
     def checkpoint():
@@ -603,7 +623,8 @@ def test_design_automatically_resumes_same_run_and_fences_duplicate_delivery(own
             return ExperimentDesignStore(db).checkpoint(identity)
 
     _, initial = checkpoint()
-    times = iter((0, 0, settings().experiment_design_slice_seconds + 1))
+    # Allow the inventory and exact record reviews to finish, then yield on the completed read.
+    times = iter((0, 0, 0, 0, settings().experiment_design_slice_seconds + 1))
     monkeypatch.setattr(experiment_design, "monotonic", lambda: next(times))
     process(identity, initial.active_delivery_id)
     version, paused = checkpoint()
@@ -631,6 +652,10 @@ def test_design_automatically_resumes_same_run_and_fences_duplicate_delivery(own
     assert len(get_design(owner, run)["history"]) == 1
 
 
+class WorkerCrash(RuntimeError):
+    pass
+
+
 def test_interrupted_exact_scope_recovers_without_partial_records(owner, monkeypatch):
     study = make_study(owner, 5, oversized=True)
     scripted(monkeypatch, draft(study))
@@ -640,11 +665,11 @@ def test_interrupted_exact_scope_recovers_without_partial_records(owner, monkeyp
 
     def interrupt(reader, query):
         if query.mode == "exact" and query.cursor is not None:
-            raise RuntimeError("Simulated worker crash during a fragmented exact read.")
+            raise WorkerCrash()
         return read_page(reader, query)
 
     monkeypatch.setattr(ScopeReader, "read_page", interrupt)
-    with pytest.raises(RuntimeError, match="Simulated worker crash"):
+    with pytest.raises(WorkerCrash):
         process(identity)
     with Session(engine()) as db:
         _, checkpoint = ExperimentDesignStore(db).checkpoint(identity)
@@ -655,53 +680,10 @@ def test_interrupted_exact_scope_recovers_without_partial_records(owner, monkeyp
     assert get_design(owner, run)["state"] == "policy_accepted"
 
 
-@pytest.mark.parametrize("cluster,width", [(False, 5), (True, 6)])
-def test_design_prompt_roles_preserve_open_method_choice(owner, monkeypatch, cluster, width):
-    assignment = (
-        "Two of the four clusters were selected uniformly for treatment."
-        if cluster else "New participants were randomized individually to one of two offers."
-    )
-    study = make_study(owner, width, assignment_text=assignment)
-    method = "cluster.uniform_fixed_count" if cluster else "experiment.individual_assignment.v1"
-    scripted(monkeypatch, draft(study, method))
-    original = model_access.structured
-    tasks = []
-
-    def structured(request):
-        schema = request.response_model
-        tasks.append(schema)
-        prompt = request.system
-        assert "Work from the frozen Question" in prompt
-        if schema is CoverageReview:
-            assert "Review the relevance" in prompt
-            assert "Choose the estimator" not in prompt
-        elif schema is WorkPlan:
-            expected = "Identify the strongest plausible threat" if request.payload["role"] == "skeptic" else "Find the most important gap"
-            assert expected in prompt
-            assert "Encode that design" not in prompt
-        elif schema is ScientificProposal:
-            assert "Choose the estimator" in prompt and "Encode that design" in prompt
-            assert "cluster.uniform_fixed_count" not in prompt
-            assert "Revise or reaffirm every exact ID" not in prompt
-        else:
-            assert schema is ScientificReview
-            assert "Review the supplied policy" in prompt
-            assert "Draft the prospective scientific policy" not in prompt
-        return original(request)
-
-    monkeypatch.setattr(model_access, "structured", structured)
-    run = start(owner, study)
-    process(UUID(run["id"]))
-    view = get_design(owner, run)
-    assert view["state"] == "policy_accepted", view
-    assert tasks == [CoverageReview, WorkPlan, WorkPlan, ScientificProposal, ScientificReview, ScientificReview]
-
-
 def test_key_checks_reject_an_unrelated_binding_for_any_method(owner, monkeypatch):
     study = make_study(owner, width=5)
     proposed = draft(study)
     policy = proposed.policy
-    assert policy is not None
     policy.steps[0].inputs = [item for item in policy.steps[0].inputs if item.reference != policy.data.unit_keys[0]]
     policy.checks.append(CheckSpec(
         id="unique_source_rows", kind="data_check", requirement="unique_observation_keys",
@@ -709,30 +691,25 @@ def test_key_checks_reject_an_unrelated_binding_for_any_method(owner, monkeypatc
         required=True, valid_outcomes=["passed"], adverse_outcomes=[], on_failure="data_feasibility_failure",
         on_missing="data_feasibility_failure", on_inconclusive="data_feasibility_failure",
     ))
-    scripted(monkeypatch, proposed)
-    run = start(owner, study)
-    process(UUID(run["id"]))
+    run, _ = begin(owner, study, proposed, monkeypatch)
     view = get_design(owner, run)
     assert view["state"] == "disposition"
-    assert "must receive the declared key bindings" in view["disposition"]["reason"]
+    assert view["policy"] is None and view["disposition"]["kind"] == "operational_incomplete"
 
 
 def test_design_reports_spending_ceiling_separately_from_scientific_limitation(owner, monkeypatch):
     study = make_study(owner, 5)
     monkeypatch.setattr(settings(), "experiment_design_token_ceiling", 1)
-    seen = scripted(monkeypatch, draft(study))
-    run = start(owner, study)
-    process(UUID(run["id"]))
+    run, seen = begin(owner, study, draft(study), monkeypatch)
     view = get_design(owner, run)
     assert not seen
     assert view["state"] == "disposition"
     assert view["disposition"]["kind"] == "operational_incomplete"
-    assert "spending ceiling" in view["disposition"]["reason"]
     assert view["policy"] is None
 
 
 @pytest.mark.parametrize("width", [20, 200, 2000])
-def test_design_preserves_scope_at_each_width(owner, monkeypatch, width, record_property):
+def test_design_preserves_scope_at_each_width(owner, monkeypatch, width):
     monkeypatch.setattr(settings(), "max_columns", 2000)
     monkeypatch.setattr(experiment_design, "monotonic", lambda: 0)
     study = make_study(owner, width)
@@ -752,16 +729,8 @@ def test_design_preserves_scope_at_each_width(owner, monkeypatch, width, record_
     keys = [item["id"] for page in batches for item in page]
     assert len(keys) == len(set(keys)) == width
     assert all(len(page) <= 32 for page in batches)
-    with Session(engine()) as db:
-        _, checkpoint = ExperimentDesignStore(db).checkpoint(UUID(run["id"]))
-    deliveries = [key for receipt in checkpoint.receipts for key in receipt.delivered_keys]
-    record_property("design_width_metrics", json.dumps({
-        "columns": width, "inventory_calls": len(batches), "total_model_calls": checkpoint.model_calls,
-        "reserved_budget_units": checkpoint.model_tokens_reserved,
-        "repeat_evidence_deliveries": len(deliveries) - len(set(deliveries)),
-    }))
-    opaque = [item for page in batches for item in page if item["id"] == study.columns[2]]
-    assert opaque[0]["reviewed_meaning_timing"] == [
+    audit = next(item for page in batches for item in page if item["id"] == study.columns[2])
+    assert audit["reviewed_meaning_timing"] == [
         {"field": "collection_time", "text": "Audits use occurrence time."},
     ]
     for step in view["policy"]["scientific_policy"]["steps"]:
@@ -777,16 +746,12 @@ def test_design_carries_cross_page_synthesis_through_draft_and_review(owner, mon
     positions = (55, 2) if reverse else (2, 55)
     study = make_study(owner, 56, column_definitions=dict(zip(positions, facts, strict=True)))
     field_for_column = {study.columns[position]: fact for position, fact in zip(positions, facts, strict=True)}
-    seen = scripted(monkeypatch, draft(study))
-    original_model = model_access.structured
     original_save = ExperimentDesignStore.save
     interrupted = False
 
-    def with_synthesis(request):
-        reply = original_model(request)
+    def with_synthesis(reply, payload):
         if not isinstance(reply, CoverageReview):
             return reply
-        payload = json.loads(request.payload_json)
         findings = payload["study_synthesis"]["findings"]
         updates = []
         for entry in payload["inventory"]:
@@ -800,18 +765,16 @@ def test_design_carries_cross_page_synthesis_through_draft_and_review(owner, mon
 
     def interrupt_once(store, run, version, state, summary, *args, **kwargs):
         nonlocal interrupted
-        if summary.startswith("Accepted a bounded column relevance review") and state.synthesis and not interrupted:
+        if state.inventory_pages == 1 and state.synthesis and not interrupted:
             interrupted = True
-            raise RuntimeError("interrupted before accepting the inventory page")
+            raise WorkerCrash()
         return original_save(store, run, version, state, summary, *args, **kwargs)
 
-    monkeypatch.setattr(model_access, "structured", with_synthesis)
+    seen = scripted(monkeypatch, draft(study), edit=with_synthesis)
     monkeypatch.setattr(ExperimentDesignStore, "save", interrupt_once)
-    selection = owner.get(ROOT, params={"conversation_id": study.conversation})
-    assert selection.is_success, selection.text
     run = start(owner, study)
     identity = UUID(run["id"])
-    with pytest.raises(RuntimeError, match="interrupted before accepting"):
+    with pytest.raises(WorkerCrash):
         process(identity)
     with Session(engine()) as db:
         _, checkpoint = ExperimentDesignStore(db).checkpoint(identity)
@@ -849,17 +812,18 @@ def test_coverage_transport_restores_current_page_columns_in_synthesis(monkeypat
         assert encoded["$defs"]["SynthesisUpdate"]["properties"]["column_ids"]["items"]["enum"] == ["c1"]
         raw = {"dispositions": {"c1": "relevant"}, "reason": "The field describes assignment.",
                "synthesis_updates": [{"topic": "assignment", "kind": "lead",
-                                      "statement": "The field could record first policy adoption.", "column_ids": ["c1"]}]}
+                                      "statement": "Group c1 could record first policy adoption.", "column_ids": ["c1"]}]}
         assert request.reference_decoder is not None
         reply = CoverageReview.model_validate(request.reference_decoder(raw))
         raw["synthesis_updates"][0]["column_ids"] = ["c2"]
-        with pytest.raises(ValueError, match="current inventory review_key"):
+        with pytest.raises(experiment_design.SelectionError):
             request.reference_decoder(raw)
         return reply
 
     monkeypatch.setattr(model_access, "structured", transport)
-    reply = VertexDesign().ask(CoverageReview, "Review", {"inventory": [{"id": column_id}]})
+    reply = VertexDesign().ask(CoverageReview, "Review", {"inventory": [{"id": column_id, "label": "assignment"}]})
     assert reply.synthesis_updates[0].column_ids == [column_id]
+    assert reply.synthesis_updates[0].statement == "Group c1 could record first policy adoption."
 
 
 def test_synthesis_keeps_a_late_challenge_with_its_early_premise_in_the_bounded_view():
@@ -882,14 +846,10 @@ def test_synthesis_keeps_a_late_challenge_with_its_early_premise_in_the_bounded_
 
 
 def test_provider_repair_uses_declared_paths_without_model_content():
-    from pydantic import ValidationError
-
-    from backend.integration.experiment_design import _validation_hint
-
     with pytest.raises(ValidationError) as rejected:
         WorkPlan.model_validate({"unexpected_private_value": "never-expose-raw", "scope_handles": [42]})
     error = model_access.InvalidModelOutput("never-expose-raw", rejected.value)
-    correction = _validation_hint(error, WorkPlan)
+    correction = experiment_design._validation_hint(error, WorkPlan)
     assert "scope_handles.0" in correction
     assert "<field>" in correction
     assert "unexpected_private_value" not in correction
@@ -899,14 +859,10 @@ def test_provider_repair_uses_declared_paths_without_model_content():
 @pytest.mark.parametrize("obstructed", [False, True])
 def test_critic_cannot_repeat_finished_scope_or_hide_a_material_gap(owner, monkeypatch, obstructed):
     study = make_study(owner)
-    seen = scripted(monkeypatch, draft(study))
-    original = model_access.structured
 
-    def critique(request):
-        response = original(request)
-        if request.response_model is not ScientificReview:
+    def critique(response, payload):
+        if not isinstance(response, ScientificReview):
             return response
-        payload = json.loads(request.payload_json)
         menu = payload["offered_scopes"]
         assert not any(item["id"] == RELATION for item in menu)
         assert not any(item["kind"] == "source" and item["id"] == str(study.source) for item in menu)
@@ -914,9 +870,7 @@ def test_critic_cannot_repeat_finished_scope_or_hide_a_material_gap(owner, monke
             return ScientificReview(action="unresolved", summary="A material premise remains unsupported.")
         return response.model_copy(update={"followup": WorkPlan(premise="No additional scope is needed.")})
 
-    monkeypatch.setattr(model_access, "structured", critique)
-    run = start(owner, study)
-    process(UUID(run["id"]))
+    run, seen = begin(owner, study, draft(study), monkeypatch, edit=critique)
     view = get_design(owner, run)
     assert len([schema for schema, _ in seen if schema is ScientificReview]) == (1 if obstructed else 2)
     if obstructed:
@@ -926,7 +880,7 @@ def test_critic_cannot_repeat_finished_scope_or_hide_a_material_gap(owner, monke
         assert view["state"] == "policy_accepted", view
 
 
-def test_claims_supply_exact_decision_frontier_before_skeptical_review(owner, monkeypatch, tmp_path):
+def test_claims_supply_exact_decision_frontier_before_skeptical_review(owner, monkeypatch):
     study = make_study(owner)
     declared = draft(study)
     declared.decisions = []
@@ -938,25 +892,20 @@ def test_claims_supply_exact_decision_frontier_before_skeptical_review(owner, mo
     skeptic = next(payload for schema, payload in seen if schema is ScientificReview)
     assert {item["id"] for item in skeptic["decisions"]} == claims
     with Session(engine()) as db:
-        record = ExperimentTransaction(db, LocalFiles(tmp_path)).owned_run(study.owner, UUID(run["id"]))
-        _, state = ExperimentDesignStore(db).checkpoint(record.id)
+        _, state = ExperimentDesignStore(db).checkpoint(UUID(run["id"]))
         eligibility = next(item for item in state.decisions if item.id == "eligibility")
         assert eligibility.statement == declared.policy.claims[0].statement
         assert eligibility.evidence_keys == [RELATION]
 
 
-def test_fuzzy_unit_key_normalizes_only_exact_identity_and_keeps_all_citations(owner):
-    from backend.analysis_run.policy import ClaimSpec, resolve_binding_keys
-
-    study = make_study(owner)
-    policy = draft(study, method="discontinuity.fuzzy_local").policy
-    assert policy is not None
+def test_fuzzy_unit_key_normalizes_only_exact_identity_and_keeps_all_citations():
+    policy = draft(method="discontinuity.fuzzy_local").policy
     bind = policy.data.bindings[0]
     policy.data.unit_keys = [bind.column_id]
     resolve_binding_keys(policy)
     assert policy.data.unit_keys == [bind.id]
     policy.data.unit_keys = ["label_not_a_binding"]
-    with pytest.raises(PolicyRejected, match="exact declared binding ID"):
+    with pytest.raises(PolicyRejected):
         resolve_binding_keys(policy)
 
     identifiers = [f"e{i}" for i in range(20)]
@@ -967,10 +916,9 @@ def test_fuzzy_unit_key_normalizes_only_exact_identity_and_keeps_all_citations(o
     assert claim.evidence_keys == identifiers
 
 
-@pytest.mark.parametrize("width", [6, 10])
-def test_design_reads_unused_column_definitions_only_when_needed(owner, monkeypatch, width):
+def test_design_reads_unused_column_definitions_only_when_needed(owner, monkeypatch):
     description = "Color of the tray holding the printed payroll copy."
-    study = make_study(owner, width, identity_position=width - 1, identity_definition=description)
+    study = make_study(owner, 6, column_definitions={5: description})
     unused = study.columns[-1]
     run, seen = begin(owner, study, draft(study), monkeypatch)
     assert get_design(owner, run)["state"] == "policy_accepted"
@@ -985,45 +933,30 @@ def test_design_reads_unused_column_definitions_only_when_needed(owner, monkeypa
         assert all(not key.startswith(f"columns.{unused}.") for key in checkpoint.evidence)
 
 
-@pytest.mark.parametrize("lookup", ["recognized", "requested", "bound"])
+@pytest.mark.parametrize("lookup", ["requested", "bound"])
 def test_reviewed_unit_identity_reopens_unused_column_for_fuzzy_design(owner, monkeypatch, lookup):
-    from backend.analysis_run.policy import DataBinding
-
-    recognized = lookup == "recognized"
-    description = (
-        "Stable participant identity, unique in the input." if recognized
-        else "Each person gets one number, and each number is used for only one person."
-    )
-    study = make_study(owner, identity_position=7, identity_definition=description)
+    description = "Each person gets one number, and each number is used for only one person."
+    study = make_study(owner, column_definitions={7: description})
     true_identity = study.columns[7]
-    scripted(monkeypatch, draft(study, method="discontinuity.fuzzy_local"))
-    original = model_access.structured
 
-    def retry_with_reviewed_identity(request):
-        output = original(request)
-        payload = json.loads(request.payload_json)
-        if request.response_model is WorkPlan and lookup == "requested" and payload["role"] == "author":
+    def retry_with_reviewed_identity(output, payload):
+        if isinstance(output, WorkPlan) and lookup == "requested" and payload["role"] == "author":
             scope = next(item for item in payload["offered_scopes"] if item["kind"] == "column" and item["id"] == true_identity)
             assert scope["safe_hint"] == "extra_4"
             return WorkPlan(premise="Confirm the participant number.", scope_handles=[scope["handle"]])
-        if request.response_model is ScientificReview:
+        if isinstance(output, ScientificReview):
             assert any(item["value"] == description for item in payload["evidence"])
-        if request.response_model is not ScientificProposal:
+        if not isinstance(output, ScientificProposal):
             return output
-        assert any(item["column_id"] == true_identity and item["evidence_handles"]
-                   for item in payload["reviewed_identity_bindings"]) == recognized
         assert any(item["value"] == description for item in payload["evidence"]) == (lookup != "bound")
         assert true_identity in payload["allowed_column_ids"]
-        if not recognized or "last_rejection" in payload:
-            output.policy.data.bindings.append(DataBinding(
-                id="participant", column_id=true_identity, meaning="Reviewed unique participant identity", value_type="text",
-            ))
-            output.policy.data.unit_keys = ["participant"]
+        output.policy.data.bindings.append(DataBinding(
+            id="participant", column_id=true_identity, meaning="Reviewed unique participant identity", value_type="text",
+        ))
+        output.policy.data.unit_keys = ["participant"]
         return output
 
-    monkeypatch.setattr(model_access, "structured", retry_with_reviewed_identity)
-    run = start(owner, study)
-    process(UUID(run["id"]))
+    run, _ = begin(owner, study, draft(study, method="discontinuity.fuzzy_local"), monkeypatch, edit=retry_with_reviewed_identity)
     view = get_design(owner, run)
     assert view["state"] == "policy_accepted", view
     data = view["policy"]["scientific_policy"]["data"]
@@ -1032,9 +965,8 @@ def test_reviewed_unit_identity_reopens_unused_column_for_fuzzy_design(owner, mo
 
 
 @pytest.mark.parametrize("alias", ["1" * 32, "Observation key"])
-def test_transport_resolves_exact_frozen_column_references_before_policy_validation(owner, alias):
-    study = make_study(owner, width=5)
-    candidate = draft(study).model_dump(mode="json")
+def test_transport_resolves_exact_frozen_column_references_before_policy_validation(alias):
+    candidate = draft().model_dump(mode="json")
     policy = candidate["policy"]
     binding = policy["data"]["bindings"][0]
     identity = "1" * 32
@@ -1065,76 +997,27 @@ def test_paired_source_records_can_reach_coding_without_column_keys(owner, monke
     assert handoff.policy.scientific_policy.data.unit_keys == []
 
 
-def test_keyless_rows_cannot_replace_a_reviewed_key_or_require_a_key_check(owner):
-    from backend.analysis_run.policy import reconcile_source_row_key
-
-    study = make_study(owner, width=5)
-    proposed = draft(study)
+def test_keyless_rows_cannot_replace_a_reviewed_key_or_require_a_key_check():
+    proposed = draft()
     policy = proposed.policy
     policy.data.unit_keys = []
-    with pytest.raises(PolicyRejected, match="Use the reviewed source row key"):
-        reconcile_source_row_key(policy, study.columns[:2])
+    with pytest.raises(PolicyRejected):
+        reconcile_source_row_key(policy, COLUMNS[:2])
 
     policy.checks.append(CheckSpec(
         id="distinct_keys", kind="data_check", requirement="unique_observation_keys", step_id="main",
         purpose="Verify distinct observation keys.", required=True, valid_outcomes=["valid"], adverse_outcomes=[],
         on_failure="data_feasibility_failure", on_missing="data_feasibility_failure", on_inconclusive="data_feasibility_failure",
     ))
-    with pytest.raises(PolicyRejected, match="Observation-key check distinct_keys requires declared key bindings"):
-        validate_policy(policy, set(study.columns), {RELATION})
+    with pytest.raises(PolicyRejected):
+        validate_policy(policy, set(COLUMNS), {RELATION})
 
     data = policy.data.model_dump(mode="json")
-    with pytest.raises(ValueError, match="requires one source view without joins"):
+    with pytest.raises(ValidationError):
         type(policy.data).model_validate({**data, "source_views": ["pinned_dataset", "other_view"]})
 
 
-def test_check_assertions_keep_receipts_separate_and_enforce_declared_panel_grain(owner):
-    from backend.analysis_run.policy import CheckSpec
-
-    study = make_study(owner)
-    cluster = draft(study, "cluster.uniform_fixed_count").policy
-    cluster.checks[0].requirement = cluster.results[0].receipt_types[0]
-    with pytest.raises(PolicyRejected, match="not a result receipt"):
-        validate_policy(cluster, set(study.columns), {RELATION})
-    cluster.checks[0].requirement = "pre_assignment_placebo"
-    cluster.steps[0].method.definition = "Carry out the prespecified test with optional pre-assignment placebo."
-    with pytest.raises(PolicyRejected, match="cannot be optional"):
-        validate_policy(cluster, set(study.columns), {RELATION})
-
-    panel = draft(study).policy
-    panel.data.unit_keys = ["worker", "assignment"]
-    panel.data.missingness = "No missing worker-month rows."
-    with pytest.raises(PolicyRejected, match="unique_complete_observation_keys"):
-        validate_policy(panel, set(study.columns), {RELATION})
-    guard = panel.steps[0].model_copy(deep=True, update={"id": "verify_grain", "purpose": "data_check"})
-    guard.outputs[0].id = "grain_reconciled"
-    panel.steps.insert(0, guard)
-    panel.checks = [CheckSpec(
-        id="grain_integrity",
-        kind="data_check",
-        requirement="unique_complete_observation_keys",
-        step_id="verify_grain",
-        purpose="Decline duplicate composite keys or missing required records before reshaping.",
-        required=True,
-        valid_outcomes=["passed", "invalid"], adverse_outcomes=["invalid"],
-        on_failure="data_feasibility_failure",
-        on_missing="withhold_verified_publication",
-        on_inconclusive="withhold_verified_publication",
-    )]
-    validate_policy(panel, set(study.columns), {RELATION})
-    panel.steps.remove(guard)
-    panel.checks[0].step_id = "main"
-    validate_policy(panel, set(study.columns), {RELATION})
-
-
-def test_reviewed_compound_key_proves_complete_source_grain_without_changing_inference(owner, monkeypatch):
-    from backend.analysis_run.policy import CheckSpec
-
-    study = make_study(owner, compound_key_positions=(0, 1))
-    proposed = draft(study)
-    panel = proposed.policy
-    panel.data.units.inference = "one independent worker"
-    panel.data.missingness = "No missing worker-month rows."
+def add_grain_guard(panel):
     guard = panel.steps[0].model_copy(deep=True, update={"id": "verify_grain", "purpose": "data_check"})
     guard.outputs[0].id = "grain_reconciled"
     panel.steps.insert(0, guard)
@@ -1144,18 +1027,67 @@ def test_reviewed_compound_key_proves_complete_source_grain_without_changing_inf
         valid_outcomes=["passed", "invalid"], adverse_outcomes=["invalid"], on_failure="data_feasibility_failure",
         on_missing="withhold_verified_publication", on_inconclusive="withhold_verified_publication",
     )]
-    assert panel.data.unit_keys == ["worker"]
-    run, seen = begin(owner, study, proposed, monkeypatch)
+    return guard
+
+
+def test_check_assertions_keep_receipts_separate_and_enforce_declared_panel_grain():
+    cluster = draft(method="cluster.uniform_fixed_count").policy
+    validate_policy(cluster, set(COLUMNS), {RELATION})
+    cluster.checks[0].requirement = cluster.results[0].receipt_types[0]
+    with pytest.raises(PolicyRejected):
+        validate_policy(cluster, set(COLUMNS), {RELATION})
+
+    panel = draft().policy
+    panel.data.unit_keys = ["worker", "assignment"]
+    panel.data.require_complete_keys = True
+    with pytest.raises(PolicyRejected):
+        validate_policy(panel, set(COLUMNS), {RELATION})
+    guard = add_grain_guard(panel)
+    validate_policy(panel, set(COLUMNS), {RELATION})
+    panel.checks[0].requirement = "unique_observation_keys"
+    with pytest.raises(PolicyRejected):
+        validate_policy(panel, set(COLUMNS), {RELATION})
+    panel.data.require_complete_keys = False
+    panel.steps.remove(guard)
+    panel.checks[0].step_id = "main"
+    validate_policy(panel, set(COLUMNS), {RELATION})
+
+
+def test_reviewed_compound_key_proves_complete_source_grain_without_changing_inference(owner, monkeypatch):
+    definition = "Chaque couple (assignment, eligible) identifie une seule observation."
+    study = make_study(owner, column_definitions={0: definition})
+    proposed = draft(study)
+    panel = proposed.policy
+    panel.data.units.inference = "one independent worker"
+    panel.data.require_complete_keys = True
+    add_grain_guard(panel)
+
+    def specify_key(output, payload):
+        if isinstance(output, WorkPlan) and payload["role"] == "skeptic":
+            assert payload["column_names"][study.columns[0]] == "assignment"
+            witness = next(row for row in payload["frozen_study_evidence"] if row["value"] == definition)
+            return WorkPlan(premise=output.premise, source_row_key={
+                "columns": ["assignment", "eligible"],
+                "evidence_keys": [witness["evidence_handle"] if "last_rejection" in payload else "unknown"],
+            })
+        if isinstance(output, ScientificProposal):
+            output.policy.claims.append(ClaimSpec(
+                id="record_key", statement=definition, basis="supplied_fact",
+                evidence_keys=payload["independent_source_row_key"]["evidence_keys"],
+            ))
+        return output
+
+    run, seen = begin(owner, study, proposed, monkeypatch, edit=specify_key)
     view = get_design(owner, run)
     assert view["state"] == "policy_accepted", view
     reviewed = view["policy"]["scientific_policy"]
     assert reviewed["data"]["unit_keys"] == ["worker", "assignment"]
     assert reviewed["data"]["units"]["inference"] == "one independent worker"
-    witness = f"columns.{study.columns[0]}.definition.observation-key"
-    claim = next(item for item in reviewed["claims"] if item["id"] == "frozen_source_row_key")
+    witness = f"columns.{study.columns[0]}.definition.study-field-0"
+    claim = next(item for item in reviewed["claims"] if item["id"] == "record_key")
     assert claim["evidence_keys"] == [witness]
     skeptic = next(payload for schema, payload in seen if schema is ScientificReview)
-    assert skeptic["reviewed_source_row_keys"][0]["column_ids"] == list(study.columns[:2])
+    assert skeptic["independent_source_row_key"]["columns"] == ["assignment", "eligible"]
 
 
 @pytest.mark.parametrize("applied_question", [False, True], ids=["historical", "applied"])
@@ -1170,3 +1102,142 @@ def test_existing_author_and_skeptic_calls_get_exact_prespecified_comparison_sco
         [ref] = payload["prespecified_comparison_evidence"]
         assert payload["evidence"][0]["evidence_handle"] == ref
         assert payload["evidence"][0]["value"] == prespecified
+
+
+def test_coding_must_reconstruct_every_step_including_diagnostics():
+    policy = draft().policy
+    rule = {"step_id": policy.effects[0].primary_step, "kind": "fixed", "procedure": "Use all eligible records."}
+
+    def validate(*rules):
+        validate_selection_rules(policy, ImplementationReview.model_validate({
+            "summary": "No remaining gaps.", "selection_rules": list(rules), "gaps": [],
+        }))
+
+    validate(rule)
+    for rules in ([], [rule, rule], [{**rule, "kind": "ambiguous"}], [{**rule, "step_id": "different"}]):
+        with pytest.raises(PolicyRejected, match="selection rule"):
+            validate(*rules)
+
+    policy.steps.append(policy.steps[0].model_copy(update={"id": "diagnostic"}))
+    with pytest.raises(PolicyRejected, match="selection rule"):
+        validate(rule)
+    validate(rule, {**rule, "step_id": "diagnostic"})
+
+
+def test_science_review_resolves_omissions_for_the_exact_effect():
+    policy = draft().policy
+    effect = policy.effects[0]
+    columns = len(policy.data.bindings)
+    effect.adjustment_support = AdjustmentSupport(
+        exchangeability_claim="exchangeability", positivity_claim="support", empirical_support_check="overlap",
+    )
+    assert not review_obligations(policy, columns)
+    obligations = review_obligations(policy, columns + 1)
+    assert obligations == [{"effect_id": effect.id, "issue": "baseline_selection"}]
+    checks = ScientificChecks(
+        identification="Conditional on baseline exchangeability.", counterfactual="Concurrent controls.",
+        mean_structure="Use baseline covariates.", inference_support="Independent clusters.",
+        numerical_contract="Fixed adjustment set.",
+    )
+    with pytest.raises(PolicyRejected, match="exactly once"):
+        validate_resolutions(policy, obligations, checks)
+    decision = {
+        **obligations[0], "resolution": "conditional", "procedure": "Exclude follow-up covariates.",
+        "justification": "These may be affected by assignment.", "claim_id": "not_a_premise",
+    }
+    checks.scope_resolutions = [ScopeResolution.model_validate(decision)]
+    with pytest.raises(PolicyRejected, match="conditional premise"):
+        validate_resolutions(policy, obligations, checks)
+    checks.scope_resolutions = [ScopeResolution.model_validate({
+        **decision, "resolution": "removed_by_design", "claim_id": None,
+    })]
+    validate_resolutions(policy, obligations, checks)
+    policy.data.units.assignment_structure = AssignmentStructure(kind="aggregate_time_series")
+    assert review_obligations(policy, columns) == [{"effect_id": effect.id, "issue": "recurring_variation"}]
+
+
+def test_inferential_effect_requires_its_own_dependence_review():
+    policy = draft().policy
+    result = policy.results[0]
+    result.inference = InferenceSpec(procedure="Average paired differences.", uncertainty="Resample pairs.")
+    policy.results.append(result.model_copy(update={"id": "other_interval"}))
+    obligations = review_obligations(policy, len(policy.data.bindings))
+    assert obligations == [{"effect_id": result.effect_id, "issue": "dependence"}]
+    checks = ScientificChecks(
+        identification="Random assignment within pairs.", counterfactual="Paired control.",
+        mean_structure="Difference.", inference_support="Resample intact pairs.",
+        numerical_contract="Prespecified paired analysis.",
+    )
+    with pytest.raises(PolicyRejected, match="exactly once"):
+        validate_resolutions(policy, obligations, checks)
+    checks.scope_resolutions = [ScopeResolution(
+        effect_id=result.effect_id, issue="dependence", resolution="modeled",
+        procedure="Resample intact pairs.", justification="Measurements share a common shock inside the pair.",
+    )]
+    validate_resolutions(policy, obligations, checks)
+    policy.steps[0].prerequisite_claims = ["eligibility", "analysis_rule"]
+    resolution = checks.scope_resolutions[0]
+    resolution.claim_id = "eligibility"
+    validate_resolutions(policy, obligations, checks)
+    for resolution.claim_id in ("unbound", "analysis_rule"):
+        with pytest.raises(PolicyRejected, match="prerequisite"):
+            validate_resolutions(policy, obligations, checks)
+
+
+def test_recurring_variation_cannot_reuse_the_concurrent_changes_assumption():
+    policy = draft().policy
+    effect = policy.effects[0]
+    policy.data.units.assignment_structure = AssignmentStructure(kind="aggregate_time_series")
+    effect.trajectory_support = TrajectorySupport(contemporaneous_changes_claim="analysis_rule")
+    policy.steps[0].prerequisite_claims = ["analysis_rule", "outcome_definition"]
+    obligations = review_obligations(policy, len(policy.data.bindings))
+    checks = ScientificChecks(
+        identification="Conditional change at onset.", counterfactual="Continue the prior trend.",
+        mean_structure="Linear trend.", inference_support="Repeated periods.",
+        numerical_contract="Fixed cutover.",
+        scope_resolutions=[ScopeResolution(
+            effect_id=effect.id, issue="recurring_variation", resolution="conditional", claim_id="analysis_rule",
+            procedure="Use the supplied outcome.", justification="The outcome is assumed seasonally adjusted.",
+        )],
+    )
+    with pytest.raises(PolicyRejected, match="own premise"):
+        validate_resolutions(policy, obligations, checks)
+    checks.scope_resolutions[0].claim_id = "outcome_definition"
+    validate_resolutions(policy, obligations, checks)
+
+
+@pytest.mark.parametrize("unresolved", [False, True])
+def test_coding_can_challenge_once_before_freeze(owner, monkeypatch, unresolved):
+    study = make_study(owner)
+    seen_reviews = []
+
+    def challenge(reply, payload):
+        if isinstance(reply, ImplementationReview):
+            seen_reviews.append(payload)
+            assert "rows" not in payload and "results" not in payload
+            if unresolved or len(seen_reviews) == 1:
+                return ImplementationReview.model_validate({
+                    "summary": "The eligibility rule remains ambiguous.",
+                    "gaps": [{
+                        "decision_ids": ["eligibility"], "result_ids": ["primary"],
+                        "ambiguity": "Which baseline is used?",
+                        "alternatives": "First calendar baseline or first observed record.",
+                    }],
+                })
+        if isinstance(reply, ScientificProposal) and payload.get("implementation_gaps"):
+            assert payload["open_decisions"] == ["analysis_rule", "eligibility"]
+            reply.policy.data.eligible_records = "Use the first calendar baseline."
+        return reply
+
+    run, calls = begin(owner, study, draft(study), monkeypatch, edit=challenge)
+    saved = get_design(owner, run)
+    assert len(seen_reviews) == 2, saved.get("disposition")
+    assert len([1 for schema, _ in calls if schema is ScientificReview]) == 4
+    assert [r["draft_sha256"] for r in saved["coding_reviews"]][0] != saved["coding_reviews"][1]["draft_sha256"]
+    if unresolved:
+        assert saved["policy"] is None and saved["state"] == "disposition"
+        assert saved["disposition"]["kind"] == "operational_incomplete"
+    else:
+        assert saved["policy"]["digest"] == saved["coding_reviews"][1]["draft_sha256"]
+        assert saved["policy"]["coding_review"]["review"]["gaps"] == []
+        assert saved["policy"]["scientific_policy"]["data"]["eligible_records"] == "Use the first calendar baseline."

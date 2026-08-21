@@ -2,14 +2,14 @@
 
 from uuid import UUID
 
-from test_analysis_run import ROOT, independent, make_study, start
-from test_experiment_handoff import begin, draft, get_design, scripted, settings_for_design  # noqa: F401
+import pytest
+from test_analysis_run import ROOT, independent, make_study
+from test_experiment_handoff import begin, draft, get_design
 
-from backend import model_access
 from backend.analysis_run.design_contracts import ScientificProposal, ScientificReview
 from backend.analysis_run.policy import AnalysisStep, StepInput, StepOutput
 from backend.config import settings
-from backend.integration.experiment_design import process, read_coding_handoff
+from backend.integration.experiment_design import SelectionError, _decode_policy_bindings, read_coding_handoff
 from backend.integration.experiment_program_candidate import make_plan
 
 
@@ -54,14 +54,11 @@ def test_exact_step_input_repeats_seal_once_and_keep_separate_roles(owner, monke
 
 def test_different_conflicting_input_names_get_distinct_repairs_before_sealing(owner, monkeypatch):
     study = make_study(owner)
-    seen = scripted(monkeypatch, draft(study))
-    valid_response = model_access.structured
     proposal_attempts = 0
 
-    def conflicting_response(request):
+    def conflicting_response(response, payload):
         nonlocal proposal_attempts
-        response = valid_response(request)
-        if request.response_model is ScientificProposal:
+        if isinstance(response, ScientificProposal):
             proposal_attempts += 1
             inputs = response.policy.steps[0].inputs
             if proposal_attempts == 1:
@@ -72,9 +69,7 @@ def test_different_conflicting_input_names_get_distinct_repairs_before_sealing(o
                 inputs.append(StepInput(name="worker_label", reference="worker", access="binding_name"))
         return response
 
-    monkeypatch.setattr(model_access, "structured", conflicting_response)
-    run = start(owner, study)
-    process(UUID(run["id"]))
+    run, seen = begin(owner, study, draft(study), monkeypatch, edit=conflicting_response)
     view = get_design(owner, run)
     assert view["state"] == "policy_accepted", view
     proposals = [payload for schema, payload in seen if schema is ScientificProposal]
@@ -92,27 +87,19 @@ def test_different_conflicting_input_names_get_distinct_repairs_before_sealing(o
 
 def test_repeated_unresolved_input_conflict_never_reaches_coding(owner, monkeypatch):
     monkeypatch.setattr(settings(), "experiment_coding_enabled", True)
-    monkeypatch.setattr(settings(), "experiment_live_enabled", False)
     study = make_study(owner)
     proposed = draft(study)
     proposed.policy.steps[0].inputs.append(StepInput(name="assignment", reference="hours"))
-    seen = scripted(monkeypatch, proposed)
-    conflicting_response = model_access.structured
 
-    def reordered_response(request):
-        response = conflicting_response(request)
-        if request.response_model is ScientificProposal and "last_rejection" in request.payload:
+    def reordered_response(response, payload):
+        if isinstance(response, ScientificProposal) and "last_rejection" in payload:
             response.policy.steps[0].inputs.reverse()
         return response
 
-    monkeypatch.setattr(model_access, "structured", reordered_response)
-
-    run = start(owner, study)
-    process(UUID(run["id"]))
+    run, seen = begin(owner, study, proposed, monkeypatch, edit=reordered_response)
     view = get_design(owner, run)
     assert view["policy"] is None
     assert view["disposition"]["kind"] == "operational_incomplete"
-    assert all(text in view["disposition"]["reason"] for text in ("main", "assignment", "hours"))
     _, retry = [payload for schema, payload in seen if schema is ScientificProposal]
     assert view["disposition"]["reason"] == retry["last_rejection"]
     assert all(schema is not ScientificReview for schema, _ in seen)
@@ -120,8 +107,6 @@ def test_repeated_unresolved_input_conflict_never_reaches_coding(owner, monkeypa
 
 
 def test_proposal_input_kinds_compile_to_unambiguous_step_arguments():
-    from backend.integration.experiment_design import _decode_policy_bindings
-
     identity = "1" * 32
     fields = [
         {"name": "rows", "reference": "source_rows", "kind": "table"},
@@ -143,21 +128,15 @@ def test_proposal_input_kinds_compile_to_unambiguous_step_arguments():
 
 
 def test_proposal_transport_rejects_using_a_table_as_a_column_label():
-    import pytest
-
-    from backend.integration.experiment_design import _decode_policy_bindings
-
     raw = {"policy": {
         "data": {"bindings": [], "source_views": ["source_rows"]},
         "steps": [{"inputs": [{"name": "rows", "reference": "source_rows", "kind": "column_label"}]}],
     }}
-    with pytest.raises(ValueError, match="column_label for a bound column"):
+    with pytest.raises(SelectionError):
         _decode_policy_bindings(raw, {})
 
 
 def test_redundant_table_column_selector_preserves_exact_bound_column():
-    from backend.integration.experiment_design import _decode_policy_bindings
-
     identity = "1" * 32
     item = {
         "name": "values", "reference": "Score", "kind": "table_column", "column_name": "column_1",

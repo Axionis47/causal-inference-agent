@@ -5,10 +5,6 @@ from backend.numerical import render_handles, validate
 from backend.responses import Reply
 
 
-@pytest.fixture(autouse=True)
-def isolated():
-    yield
-
 def test_selected_numeric_handle_renders_exact_display_value_then_validates():
     reply=Reply(text='Estimate <n3>, interval <n2> to <n1>.',numbers=[{'source':'n3','value':3.56},{'source':'n2','value':1.87},{'source':'n1','value':5.25}])
     rendered=render_handles(reply)

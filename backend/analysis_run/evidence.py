@@ -29,7 +29,7 @@ Role = Literal["requested", "dependency"]
 
 
 class FrozenEvidence:
-    def __init__(self, selected: FrozenInputs, source_text: Callable[[UUID, UUID, UUID], str]) -> None:
+    def __init__(self, selected: FrozenInputs, source_text: Callable[[FrozenInputs, UUID], str]) -> None:
         self.selected = selected
         self.source_text = source_text
         self.source_texts: dict[UUID, str] = {}
@@ -38,19 +38,15 @@ class FrozenEvidence:
     def entries(self) -> dict[str, Statement]:
         return dict(statement_entries(self.selected.content))
 
-    @cached_property
-    def columns(self) -> dict[str, InventoryItem]:
-        return {
-            column.column_id: InventoryItem(
-                kind="column", id=column.column_id, key=f"columns.{column.column_id}.identity",
-                label=column.name, position=column.position,
-            )
-            for column in self.selected.column_roster
-        }
-
     def inventory(self, kind: AnchorKind) -> list[InventoryItem]:
         if kind == "column":
-            return [entry.model_copy(update={"label": entry.label[:200]}) for entry in self.columns.values()]
+            return [
+                InventoryItem(
+                    kind="column", id=column.column_id, key=f"columns.{column.column_id}.identity",
+                    label=column.name[:200], position=column.position,
+                )
+                for column in self.selected.column_roster
+            ]
         if kind == "source":
             return [
                 InventoryItem(kind="source", id=str(source.id), key=f"sources.{source.id}", label=source.title)
@@ -63,7 +59,14 @@ class FrozenEvidence:
         ]
 
     def links(self, kind: AnchorKind, identity: str) -> list[LinkItem]:
-        if not any(entry.id == identity for entry in self.inventory(kind)):
+        if kind == "column":
+            exists = identity in self.selected.content.columns
+        elif kind == "source":
+            exists = any(str(source_id) == identity for source_id in self.selected.sources)
+        else:
+            concept = self.selected.content.concepts.get(identity)
+            exists = concept is not None and concept.kind == kind
+        if not exists:
             raise RunNotFound("The evidence anchor does not exist in this Run.")
         return [
             LinkItem(
@@ -102,7 +105,7 @@ class FrozenEvidence:
 
     def _is_key(self, key: str) -> bool:
         if key.startswith("columns.") and key.endswith(".identity"):
-            return key.split(".")[1] in self.columns and key.count(".") == 2
+            return key.count(".") == 2 and key.split(".")[1] in self.selected.content.columns
         if key.startswith("sources."):
             return any(f"sources.{source_id}" == key for source_id in self.selected.sources)
         return key in self.entries
@@ -121,7 +124,8 @@ class FrozenEvidence:
 
     def record(self, key: str) -> EvidenceRecord:
         if key.startswith("columns.") and key.endswith(".identity"):
-            return EvidenceRecord(kind="column", key=key, value=self.columns[key.split(".")[1]].label)
+            column = self.selected.content.columns[key.split(".")[1]]
+            return EvidenceRecord(kind="column", key=key, value=column.identity.name)
         if key.startswith("sources."):
             source = self.selected.sources[UUID(key.removeprefix("sources."))]
             return EvidenceRecord(kind="source", key=key, value=source.title, source_sha256=source.sha256)
@@ -131,7 +135,7 @@ class FrozenEvidence:
         for citation in statement.citations:
             source = self.selected.sources[citation.source_id]
             if source.id not in self.source_texts:
-                self.source_texts[source.id] = self.source_text(self.selected.version.id, self.selected.revision.id, source.id)
+                self.source_texts[source.id] = self.source_text(self.selected, source.id)
             quote = self.source_texts[source.id][citation.start:citation.end]
             if quote != citation.quote:
                 raise OSError("Frozen evidence quote does not match its pinned source.")
@@ -165,10 +169,6 @@ class FrozenEvidence:
             reason=statement.reason,
             spans=spans,
         )
-
-
-def _body(page: EvidencePage) -> bytes:
-    return canonical_bytes(page.model_dump(mode="json"))
 
 
 class EvidenceContinuation:
@@ -210,7 +210,16 @@ def _position(
     page.delivery_complete = index == total
     page.scope_exhausted = index == total or (start > 0 and index + 1 == total)
     page.next_cursor = None if page.delivery_complete else continuation.encode(index, start)
-    return _body(page)
+    return canonical_bytes(page.model_dump(mode="json"))
+
+
+def _list_page[T](
+    page: EvidencePage, continuation: EvidenceContinuation, index: int, records: list[T], items: list[T],
+) -> bytes:
+    items.extend(records[index:index + MAX_KEYS])
+    while len(body := _position(page, continuation, index + len(items), 0, len(records))) > MAX_BYTES:
+        items.pop()
+    return body
 
 
 def _fragment(
@@ -244,7 +253,7 @@ def evidence_bytes(
     owner: UUID,
     purpose: ReaderPurpose,
     selected: FrozenInputs,
-    source_text: Callable[[UUID, UUID, UUID], str],
+    source_text: Callable[[FrozenInputs, UUID], str],
     query: EvidenceQuery,
 ) -> bytes:
     reader = FrozenEvidence(selected, source_text)
@@ -252,27 +261,12 @@ def evidence_bytes(
     index, start = continuation.decode(query.cursor)
     page = EvidencePage(mode=query.mode, scope_exhausted=False, delivery_complete=False)
     if query.mode == "inventory":
-        page.inventory = []
         records = reader.inventory(query.anchor_kind or "column")
-        for item in records[index:index + MAX_KEYS]:
-            page.inventory.append(item)
-            candidate = _position(page, continuation, index + 1, 0, len(records))
-            if len(candidate) > MAX_BYTES:
-                page.inventory.pop()
-                break
-            index += 1
-        return _position(page, continuation, index, 0, len(records))
+        return _list_page(page, continuation, index, records, page.inventory)
     if query.mode == "links":
         assert query.anchor_kind is not None and query.anchor_id is not None
         links = reader.links(query.anchor_kind, query.anchor_id)
-        for link in links[index:index + MAX_KEYS]:
-            page.links.append(link)
-            candidate = _position(page, continuation, index + 1, 0, len(links))
-            if len(candidate) > MAX_BYTES:
-                page.links.pop()
-                break
-            index += 1
-        return _position(page, continuation, index, 0, len(links))
+        return _list_page(page, continuation, index, links, page.links)
 
     scope = reader.exact_scope(query.keys)
     for key, role in scope[index:index + MAX_KEYS]:

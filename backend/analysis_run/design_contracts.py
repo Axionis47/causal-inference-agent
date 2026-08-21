@@ -16,8 +16,8 @@ from backend.analysis_run.contracts import (
 from backend.analysis_run.design_synthesis import SynthesisFinding, SynthesisUpdate
 from backend.analysis_run.design_temporal import TemporalRequest
 from backend.analysis_run.policy import (
-    FULL_COLUMN_RANK_RULE,
     MAX_PARAMETER_ITEMS,
+    MAX_ROW_KEY_COLUMNS,
     AssignmentGrain,
     ColumnID,
     EvidenceReferences,
@@ -30,6 +30,10 @@ DispositionKind = Literal[
     "scientific_limitation", "operational_incomplete", "operational_failure", "data_feasibility_failure",
 ]
 DesignStage = Literal["evidence_only", "queued", "designing", "policy_accepted", "disposition"]
+DesignPhase = Literal[
+    "coverage", "skeptic_plan", "author_plan", "proposal", "critique", "reconsider",
+    "coding_review", "seal", "accepted", "stopped",
+]
 
 
 class DesignDisposition(Contract):
@@ -80,6 +84,32 @@ class PolicySummary(Contract):
     is_current: bool
 
 
+class ImplementationGap(Contract):
+    decision_ids: Annotated[list[Name], Field(min_length=1, max_length=16)]
+    result_ids: Annotated[list[Name], Field(min_length=1, max_length=32)]
+    effect_target_ids: Annotated[list[Name], Field(max_length=8)] = Field(default_factory=list)
+    ambiguity: Text
+    alternatives: Text
+
+
+class SelectionRuleReview(Contract):
+    step_id: Name
+    kind: Literal["fixed", "data_adaptive", "ambiguous"]
+    procedure: Text = Field(description="Exact selection rule from the policy. Identify any free numerical choice.")
+
+
+class ImplementationReview(Contract):
+    selection_rules: list[SelectionRuleReview] = Field(default_factory=list, max_length=32, exclude_if=lambda items: not items)
+    summary: Text
+    gaps: Annotated[list[ImplementationGap], Field(max_length=8)]
+
+
+class ReviewReceipt(Contract):
+    draft_sha256: Fingerprint
+    requirements_sha256: Fingerprint
+    review: ImplementationReview
+
+
 class PolicyRecord(Contract):
     revision: int
     digest: Fingerprint
@@ -87,6 +117,7 @@ class PolicyRecord(Contract):
     scientific_policy: ScientificPolicy
     decision_frontier: list[DecisionRevision]
     closure_sha256: Fingerprint
+    coding_review: ReviewReceipt | None = Field(default=None, exclude_if=lambda item: item is None)
     created_at: UtcTime
     material_review: list[MaterialAssessment] = Field(default_factory=list, exclude_if=lambda value: not value)
 
@@ -101,14 +132,6 @@ class CodingHandoff(Contract):
     policy: PolicyRecord
     environment: CodingEnvironment
     column_names: dict[str, str] = Field(default_factory=dict)
-
-
-class DesignView(Contract):
-    state: DesignStage
-    coverage: Coverage
-    policy: PolicyRecord | None
-    disposition: DesignDisposition | None
-    history: list[PolicySummary]
 
 
 class HistoricalHandoff(Contract):
@@ -142,7 +165,13 @@ class RequestedBreakdown(Contract):
     labels: Annotated[list[Text], Field(min_length=2, max_length=20)]
 
 
-class WorkPlan(Contract):
+class SourceRowKey(Contract):
+    columns: Annotated[list[Text], Field(min_length=1, max_length=MAX_ROW_KEY_COLUMNS, description="Exact CSV column names.")]
+    evidence_keys: Annotated[list[EvidenceKey], Field(min_length=1, max_length=16)]
+
+
+class StudyPlan(Contract):
+    source_row_key: SourceRowKey | None = Field(default=None, exclude_if=lambda value: value is None)
     premise: Text
     baseline_adjustment_needed: bool | None = Field(
         default=None, exclude_if=lambda value: value is None,
@@ -164,34 +193,17 @@ class WorkPlan(Contract):
         default_factory=list, exclude_if=lambda value: not value,
         description="Separate result groups with exact labels explicitly enumerated in the user's question.",
     )
-    scope_handles: Annotated[list[Name], Field(max_length=16)] = Field(default_factory=list)
     probes: Annotated[list[ProbeRequest], Field(max_length=4)] = Field(default_factory=list)
     temporal_checks: Annotated[list[TemporalRequest], Field(max_length=4)] = Field(default_factory=list)
 
 
-class Investigation(Contract):
-    premise: Text
-    baseline_adjustment_needed: bool | None = Field(default=None, exclude_if=lambda value: value is None)
-    assignment_grain: AssignmentGrain | None = Field(
-        default=None, exclude_if=lambda value: value is None,
-        description="Assignment grain determined independently from the frozen study procedure.",
-    )
-    assignment_group_observed: bool | None = Field(
-        default=None, exclude_if=lambda value: value is None,
-        description="For shared groups, whether the frozen records establish a source key for the actual assignment group.",
-    )
-    pre_intervention_comparison_available: bool | None = Field(
-        default=None, exclude_if=lambda value: value is None,
-        description="Whether the question depends on a comparison trajectory and frozen pre-intervention observations can assess its fit.",
-    )
-    requested_breakdowns: Annotated[list[RequestedBreakdown], Field(max_length=4)] = Field(
-        default_factory=list, exclude_if=lambda value: not value,
-        description="Separate result groups with exact labels explicitly enumerated in the user's question.",
-    )
+class WorkPlan(StudyPlan):
+    scope_handles: Annotated[list[Name], Field(max_length=16)] = Field(default_factory=list)
+
+
+class Investigation(StudyPlan):
     inquiries: Annotated[list[Inquiry], Field(max_length=16)] = Field(default_factory=list)
     exact_keys: Annotated[list[EvidenceKey], Field(max_length=32)] = Field(default_factory=list)
-    probes: Annotated[list[ProbeRequest], Field(max_length=4)] = Field(default_factory=list)
-    temporal_checks: Annotated[list[TemporalRequest], Field(max_length=4)] = Field(default_factory=list)
 
 
 class DecisionProposal(Contract):
@@ -253,15 +265,17 @@ def scientific_response_schema() -> dict[str, object]:
         }}},
     ]}
     method = schema["$defs"]["MethodSpec"]
+    for model, field in (("DataScope", "require_complete_keys"), ("MethodSpec", "uses_instruments")):
+        definition = schema["$defs"][model]
+        definition["required"].append(field)
+        definition["properties"][field] = {"type": "boolean", "description": definition["properties"][field]["description"]}
+    schema["$defs"]["EffectSpec"]["required"].append("adjustment_support")
     method["required"].append("optimization")
     method["properties"]["optimization"]["description"] = (
         "Give the complete optimization object when the implementation calls an optimizer directly. "
         "Use null for an exact algebraic calculation or a pinned statistical fit."
     )
     check = schema["$defs"]["CheckSpec"]
-    check["properties"]["decision_rule"]["description"] += (
-        " For requirement full_rank_design_matrix use this exact sentence: " + FULL_COLUMN_RANK_RULE
-    )
     check["properties"]["on_failure"]["description"] = (
         "For an anchored or other required feasibility check, use the exact literal data_feasibility_failure."
     )
@@ -325,7 +339,20 @@ class ScientificObjection(Contract):
     )
 
 
+class ScopeResolution(Contract):
+    effect_id: Name
+    issue: Literal["baseline_selection", "recurring_variation", "dependence"]
+    resolution: Literal["modeled", "removed_by_design", "conditional"]
+    procedure: Text = Field(description="Exact fitted terms or design operations that address the issue.")
+    justification: Text = Field(description="Scientific support for the choice, including the consequences of any omissions.")
+    claim_id: Name | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="Required for a conditional resolution. Cite the effect's exact prerequisite or omit this field.",
+    )
+
+
 class ScientificChecks(Contract):
+    scope_resolutions: list[ScopeResolution] = Field(default_factory=list, max_length=24, exclude_if=lambda items: not items)
     identification: Text
     counterfactual: Text
     mean_structure: Text
@@ -391,11 +418,22 @@ class ScientificChallengeReceipt(Contract):
     checks: ScientificChecks
 
 
+MAX_REVIEW_ITEMS = 96
+InputDecision = Literal["allow", "withhold", "uncertain"]
+
+
+class InputVerdict(Contract):
+    item: int = Field(strict=True, ge=0)
+    decision: InputDecision
+
+
+class InputReview(Contract):
+    verdicts: list[InputVerdict] = Field(min_length=1, max_length=MAX_REVIEW_ITEMS)
+
+
 class DesignCheckpoint(Contract):
-    phase: Literal[
-        "coverage", "skeptic_plan", "author_plan", "proposal", "critique", "reconsider",
-        "seal", "accepted", "stopped",
-    ] = "coverage"
+    input_reviews: dict[Fingerprint, InputDecision] = Field(default_factory=dict, exclude_if=lambda items: not items)
+    phase: DesignPhase = "coverage"
     coverage: dict[str, ScopeDisposition] = Field(default_factory=dict)
     inventory_cursor: str | None = None
     inventory_pages: int = 0
@@ -418,6 +456,7 @@ class DesignCheckpoint(Contract):
     open_effect_targets: list[Name] = Field(default_factory=list)
     objections: list[ScientificObjection] = Field(default_factory=list)
     review_digest: Fingerprint | None = None
+    coding_reviews: list[ReviewReceipt] = Field(default_factory=list, max_length=2)
     scientific_challenge: ScientificChallengeReceipt | None = Field(default=None, exclude_if=lambda item: item is None)
     scientific_review: ScientificReview | None = None
     active_policy_revision: int | None = None
@@ -426,6 +465,7 @@ class DesignCheckpoint(Contract):
     model_calls: int = 0
     model_tokens_reserved: int = 0
     model_tokens_observed: int = 0
+    output_cutoffs: dict[str, int] = Field(default_factory=dict, exclude_if=lambda value: not value)
     pending_model_calls: dict[str, int] = Field(default_factory=dict)
     pending_model_repairs: dict[str, list[str]] = Field(default_factory=dict)
     followups: int = 0
@@ -446,3 +486,16 @@ class SafeEvidence(Contract):
 
 
 DesignCheckpoint.model_rebuild()
+
+
+class DesignView(Contract):
+    scientific_challenge: ScientificChallengeReceipt | None = None
+    decisions: list[SavedDecision] = Field(default_factory=list)
+    objections: list[ScientificObjection] = Field(default_factory=list)
+    state: DesignStage
+    phase: DesignPhase | None
+    coverage: Coverage
+    policy: PolicyRecord | None
+    coding_reviews: list[ReviewReceipt] = Field(default_factory=list)
+    disposition: DesignDisposition | None
+    history: list[PolicySummary]

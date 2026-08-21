@@ -1,19 +1,18 @@
 """Real PostgreSQL/storage journeys with scripted model outputs, never live calls."""
 
-from copy import deepcopy
 from uuid import UUID, uuid4
 
 import pytest
 from conftest import PASSWORD
 from fastapi.testclient import TestClient
-from model_double import model_double
-from sqlalchemy import update
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from backend import model_access
 from backend.context.contracts import COLUMN_FIELDS, DATASET_FIELDS, empty_content
 from backend.context.extraction import Assessment, Extraction, materialize
+from backend.context.postgres import PostgresContext
 from backend.db import engine
 from backend.integration.context import (
     context_library,
@@ -36,6 +35,10 @@ def dataset(client: TestClient) -> dict:
     return response.json()
 
 
+def workspace(client: TestClient) -> str:
+    return f"/api/versions/{dataset(client)['version']['id']}/context"
+
+
 def source(client: TestClient, base: str, content: str = SOURCE, submission: str | None = None) -> dict:
     response = client.post(
         base + "/sources",
@@ -46,90 +49,75 @@ def source(client: TestClient, base: str, content: str = SOURCE, submission: str
     return response.json()
 
 
-def scripted(schema, system, payload, model):
-    if schema is Assessment:
+def scripted(request):
+    if request.response_model is Assessment:
         return Assessment()
+    payload = request.payload
     cols = [c["column_id"] for c in sorted(payload["columns"], key=lambda column: column["position"])]
     sid = payload["sources"][0]["source_id"]
-    raw = {
+
+    def claim(identity, scope, value, line, **fields):
+        return {
+            "id": identity,
+            "scope": scope,
+            "value": value,
+            "citations": [{"source_id": sid, "source_line": line}],
+            **fields,
+        }
+
+    return Extraction.model_validate({
         "column_ids": cols,
-        "statements": [
-            {
-                "id": "rows",
-                "scope": "dataset",
-                "field": "observations",
-                "value": "Each row is a pupil.",
-                "citations": [{"source_id": sid, "source_line": 1}],
-            },
-            {
-                "id": "meaning",
-                "scope": "column",
-                "column_ids": [cols[0]],
-                "field": "definition",
-                "value": "Course completion.",
-                "citations": [{"source_id": sid, "source_line": 2}],
-            },
-            {
-                "id": "time",
-                "scope": "column",
-                "column_ids": [cols[0]],
-                "field": "collection_time",
-                "value": "Before the exam.",
-                "citations": [{"source_id": sid, "source_line": 2}],
-            },
-            {
-                "id": "event",
-                "scope": "concept",
-                "kind": "event",
-                "value": "Exam",
-                "citations": [{"source_id": sid, "source_line": 3}],
-            },
-            {
-                "id": "relation",
-                "scope": "relationship",
-                "kind": "temporal_order",
-                "value": "Course completion preceded the exam.",
-                "participants": [
+        "dataset": [claim("rows", "dataset", "Each row is a pupil.", 1, field="observations")],
+        "columns": [
+            claim("meaning", "column", "Course completion.", 2, field="definition", column_ids=[cols[0]]),
+            claim("time", "column", "Before the exam.", 2, field="collection_time", column_ids=[cols[0]]),
+        ],
+        "concepts": [claim("event", "concept", "Exam", 3, kind="event")],
+        "relationships": [
+            claim(
+                "relation", "relationship", "Course completion preceded the exam.", 2,
+                kind="temporal_order",
+                participants=[
                     {"kind": "column", "id": cols[0], "role": "from"},
                     {"kind": "event", "id": "event", "role": "to"},
                 ],
-                "citations": [{"source_id": sid, "source_line": 2}],
-                "conditions": "For these pupils.",
-                "directness": "unspecified",
-                "absence_scope": "unspecified",
-            },
+                conditions="For these pupils.",
+            )
         ],
-    }
-    entries = raw.pop("statements")
-    for name, scope in [
-        ("dataset", "dataset"),
-        ("columns", "column"),
-        ("concepts", "concept"),
-        ("relationships", "relationship"),
-    ]:
-        raw[name] = [entry for entry in entries if entry["scope"] == scope]
-    return Extraction.model_validate(raw)
+    })
+
+
+def enqueue(client, base, parent=None, content=SOURCE):
+    material = source(client, base, content)
+    body = {"submission_id": str(uuid4()), "expected_revision_id": parent, "source_ids": [material["id"]]}
+    response = client.post(base + "/preparations", json=body)
+    assert response.status_code == 202, response.text
+    return material, body, response.json()["id"]
+
+
+def run(client, base, run_id):
+    run_context_preparation(UUID(run_id))
+    return client.get(f"{base}/preparations/{run_id}").raise_for_status().json()
+
+
+def save(client, base, parent, **changes):
+    body = {"submission_id": str(uuid4()), "expected_revision_id": parent["id"], **changes}
+    return client.post(base + "/revisions", json=body)
 
 
 @pytest.fixture
 def prepared(owner, monkeypatch):
-    monkeypatch.setattr(model_access, "structured", model_double(scripted))
-    data = dataset(owner)
-    base = f"/api/versions/{data['version']['id']}/context"
-    material = source(owner, base)
-    body = {"submission_id": str(uuid4()), "expected_revision_id": None, "source_ids": [material["id"]]}
-    response = owner.post(base + "/preparations", json=body)
-    assert response.status_code == 202, response.text
-    operation = response.json()
-    run_context_preparation(UUID(operation["id"]))
-    status = owner.get(base + "/preparations/" + operation["id"]).json()
+    monkeypatch.setattr(model_access, "structured", scripted)
+    base = workspace(owner)
+    material, body, run_id = enqueue(owner, base)
+    status = run(owner, base, run_id)
     assert status["status"] == "succeeded", status
-    revision = owner.get(base + "/revisions/" + status["result_revision_id"]).json()
-    return owner, base, material, body, operation, revision
+    revision = owner.get(base + "/revisions/" + status["result_revision_id"]).raise_for_status().json()
+    return owner, base, material, body, run_id, revision
 
 
 def test_source_and_keyed_revision_roundtrip(prepared, monkeypatch):
-    client, base, material, body, operation, revision = prepared
+    client, base, material, body, run_id, revision = prepared
     assert client.get(base + "/sources/" + material["id"] + "/file").content == SOURCE.encode()
     assert client.get(base + "/sources/" + material["id"]).json()["text"] == SOURCE
     content = revision["content"]
@@ -138,81 +126,37 @@ def test_source_and_keyed_revision_roundtrip(prepared, monkeypatch):
     statement = next(iter(content["dataset"]["observations"].values()))
     cite = statement["citations"][0]
     assert SOURCE[cite["start"] : cite["end"]] == cite["quote"] == SOURCE.splitlines(keepends=True)[0]
-    monkeypatch.setattr(model_access, "structured", model_double(lambda *a: pytest.fail("Reads must never invoke a model")))
+    monkeypatch.setattr(model_access, "structured", lambda request: pytest.fail("Reads must never invoke a model"))
     assert client.get(base + "/revisions/" + revision["id"]).json() == revision
-    assert client.post(base + "/preparations", json=body).json()["id"] == operation["id"]
+    assert client.post(base + "/preparations", json=body).json()["id"] == run_id
     assert client.post(base + "/preparations", json={**body, "source_ids": [str(uuid4())]}).status_code == 409
     cid = next(k for k, column in content["columns"].items() if column["identity"]["position"] == 0)
-    read = client.get(base + "/revisions/" + revision["id"] + "/read", params={"key": "columns." + cid})
+    path = f"{base}/revisions/{revision['id']}/read"
+    read = client.get(path, params={"key": "columns." + cid})
     assert read.status_code == 200, read.text
     view = read.json()
     assert view["content"]["relationships"] and view["content"]["concepts"]
     assert view["content"]["dataset"]["observations"] and material["id"] in view["sources"]
     assert any(k.startswith("relationships.") for k in view["included_keys"])
-    assert (
-        client.get(
-            base + "/revisions/" + revision["id"] + "/read", params={"key": f"columns.{cid}.reference_period"}
-        ).status_code
-        == 200
-    )
-    assert (
-        client.get(
-            base + "/revisions/" + revision["id"] + "/read", params={"key": "dataset.fake"}
-        ).status_code
-        == 422
-    )
-
-
-def test_exact_revision_keeps_saved_display_distinct_from_normalized_content(owner):
-    from backend.context.persistence import NewRevision
-    from backend.context.postgres import PostgresContext
-    from backend.fingerprints import fingerprint
-    from backend.integration.context import context_revision_reader
-
-    version_id = UUID(dataset(owner)["version"]["id"])
-    with Session(engine()) as db:
-        version = dataset_reader(db).find_bound_version(version_id)
-        content = empty_content(version_id, list(version.columns)).model_dump(mode="json")
-        content["dataset"].pop("qualifications")
-        repository = PostgresContext(db)
-        pack = repository.lock_pack(version_id)
-        identity = uuid4()
-        repository.append_revision(
-            pack, None, NewRevision(identity, uuid4(), "f" * 64, version.owner_id, content, [], "draft")
-        )
-        db.commit()
-        bound = context_revision_reader(db).require_revision(version_id, identity)
-    assert (bound.version_id, bound.revision_id) == (version_id, identity)
-    assert bound.saved_display.content == content
-    assert bound.saved_display.hash == fingerprint(content)
-    assert bound.content.dataset.qualifications == {}
-    assert fingerprint(bound.content.model_dump(mode="json")) != bound.saved_display.hash
+    assert client.get(path, params={"key": f"columns.{cid}.reference_period"}).status_code == 200
+    assert client.get(path, params={"key": "dataset.fake"}).status_code == 422
 
 
 def test_structural_correction_is_bounded_and_recorded(owner, monkeypatch):
-    data = dataset(owner)
-    base = f"/api/versions/{data['version']['id']}/context"
-    material = source(owner, base)
+    base = workspace(owner)
+    _, _, run_id = enqueue(owner, base)
     invocation = 0
 
-    def malformed_once(schema, system, payload, model):
+    def malformed_once(request):
         nonlocal invocation
         invocation += 1
-        result = scripted(schema, system, payload, model)
+        result = scripted(request)
         if invocation == 1:
             result.column_ids = ["invented-column"]
         return result
 
-    monkeypatch.setattr(model_access, "structured", model_double(malformed_once))
-    response = owner.post(
-        base + "/preparations",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": None,
-            "source_ids": [material["id"]],
-        },
-    )
-    operation_id = UUID(response.json()["id"])
+    monkeypatch.setattr(model_access, "structured", malformed_once)
+    operation_id = UUID(run_id)
     run_context_preparation(operation_id)
     with Session(engine()) as db:
         operation = db.get(ContextPreparation, operation_id)
@@ -270,26 +214,18 @@ def test_shared_source_meaning_is_published_under_every_selected_column():
     assert len(set(ids)) == 3
 
 
-def test_failed_delivery_is_visible_and_cannot_overwrite_a_retry(owner):
-    data = dataset(owner)
-    base = f"/api/versions/{data['version']['id']}/context"
-    material = source(owner, base)
-    response = owner.post(
-        base + "/preparations",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": None,
-            "source_ids": [material["id"]],
-        },
-    )
-    identity = UUID(response.json()["id"])
+def test_failed_delivery_is_visible_and_cannot_overwrite_a_retry(owner, fail_delivery):
+    base = workspace(owner)
+    _, _, run_id = enqueue(owner, base)
+    identity = UUID(run_id)
     with Session(engine()) as db:
         old_job = db.get(ContextPreparation, identity).job_id
-    mark_context_deliveries_failed([old_job])
-    assert owner.get(base + "/preparations/" + str(identity)).json()["status"] == "failed"
-    assert owner.post(base + "/preparations/" + str(identity) + "/retry").status_code == 202
-    mark_context_deliveries_failed([old_job])
-    current = owner.get(base + "/preparations/" + str(identity)).json()
+    failed_jobs = fail_delivery(old_job)
+    mark_context_deliveries_failed(failed_jobs)
+    assert owner.get(base + "/preparations/" + run_id).json()["status"] == "failed"
+    assert owner.post(base + "/preparations/" + run_id + "/retry").status_code == 202
+    mark_context_deliveries_failed(failed_jobs)
+    current = owner.get(base + "/preparations/" + run_id).json()
     assert current["status"] == "queued" and current["calls"] == 0
 
 
@@ -331,33 +267,19 @@ def test_review_replacement_history_conflicts_and_unknowns(prepared):
 
 def test_multiple_sources_append_without_resetting_review(prepared):
     client, base, _, _, _, original = prepared
-    reviewed = client.post(
-        base + "/revisions",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": original["id"],
-            "state": "reviewed",
-            "leave_remaining_unresolved": True,
-        },
-    ).json()
-    extra = source(client, base, SOURCE.replace("pupil", "household"))
+    reviewed = save(client, base, original, state="reviewed", leave_remaining_unresolved=True).json()
+    extra, _, run_id = enqueue(client, base, reviewed["id"], SOURCE.replace("pupil", "household"))
     workspace = client.get(base).raise_for_status().json()
     assert workspace["current_revision_id"] == reviewed["id"]
     assert set(workspace["current_source_ids"]) == reviewed["sources"].keys()
     assert extra["id"] in {s["id"] for s in workspace["sources"]}
-    run = client.post(
-        base + "/preparations",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": reviewed["id"],
-            "source_ids": [extra["id"]],
-        },
-    ).json()
-    run_context_preparation(UUID(run["id"]))
-    status = client.get(base + "/preparations/" + run["id"]).json()
+    status = run(client, base, run_id)
     new = client.get(base + "/revisions/" + status["result_revision_id"]).json()
     workspace = client.get(base).raise_for_status().json()
     assert workspace["current_revision_id"] == new["id"]
+    assert client.get(base + "/status").raise_for_status().json() == {
+        "current_revision_id": new["id"], "source_count": 2, "preparation": status,
+    }
     assert set(workspace["current_source_ids"]) == new["sources"].keys()
     assert len(new["sources"]) == 2
     assert len(new["content"]["dataset"]["observations"]) == 2
@@ -366,37 +288,26 @@ def test_multiple_sources_append_without_resetting_review(prepared):
 
 
 def test_cross_owner_and_cross_version_access(prepared):
-    client, base, material, _, operation, revision = prepared
-    other_dataset = dataset(client)
-    other_base = f"/api/versions/{other_dataset['version']['id']}/context"
+    client, base, material, body, run_id, revision = prepared
+    other_base = workspace(client)
     assert client.get(other_base).raise_for_status().json()["current_source_ids"] == []
     assert client.get(other_base + "/revisions/" + revision["id"]).status_code == 404
     assert client.get(other_base + "/sources/" + material["id"]).status_code == 404
-    assert (
-        client.post(
-            other_base + "/preparations",
-            json={
-                "submission_id": str(uuid4()),
-                "expected_revision_id": None,
-                "source_ids": [material["id"]],
-            },
-        ).status_code
-        == 404
-    )
+    assert client.post(other_base + "/preparations", json=body).status_code == 404
     client.post("/api/auth/login", json={"email": "other@example.com", "password": PASSWORD})
     for path in [
         "",
+        "/status",
         "/sources/" + material["id"],
         "/sources/" + material["id"] + "/file",
         "/revisions/" + revision["id"],
-        "/preparations/" + operation["id"],
+        "/preparations/" + run_id,
     ]:
         assert client.get(base + path).status_code == 404
 
 
 def test_source_retries_validation_and_storage_failure(owner, monkeypatch):
-    data = dataset(owner)
-    base = f"/api/versions/{data['version']['id']}/context"
+    base = workspace(owner)
     submission = str(uuid4())
     first = source(owner, base, submission=submission)
     assert source(owner, base, submission=submission)["id"] == first["id"]
@@ -430,144 +341,91 @@ def test_source_retries_validation_and_storage_failure(owner, monkeypatch):
 
 def test_failed_call_resume_and_budget(prepared, monkeypatch):
     client, base, _, _, _, revision = prepared
-    extra = source(client, base)
-    response = client.post(
-        base + "/preparations",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": revision["id"],
-            "source_ids": [extra["id"]],
-        },
-    )
-    run_id = response.json()["id"]
-    calls = []
+    _, _, run_id = enqueue(client, base, revision["id"])
 
-    def fail_assessment(schema, system, payload, model):
-        calls.append(schema.__name__)
-        if schema is Assessment:
+    def fail_assessment(request):
+        if request.response_model is Assessment:
             raise RuntimeError("provider offline")
-        return scripted(schema, system, payload, model)
+        return scripted(request)
 
-    monkeypatch.setattr(model_access, "structured", model_double(fail_assessment))
-    run_context_preparation(UUID(run_id))
-    failed = client.get(base + "/preparations/" + run_id).json()
+    monkeypatch.setattr(model_access, "structured", fail_assessment)
+    failed = run(client, base, run_id)
     assert failed["status"] == "failed" and failed["calls"] == 2
     assert client.get(base).json()["current_revision_id"] == revision["id"]
-    monkeypatch.setattr(model_access, "structured", model_double(scripted))
+    monkeypatch.setattr(model_access, "structured", scripted)
     assert client.post(base + "/preparations/" + run_id + "/retry").status_code == 202
-    run_context_preparation(UUID(run_id))
-    done = client.get(base + "/preparations/" + run_id).json()
+    done = run(client, base, run_id)
     assert done["status"] == "succeeded" and done["calls"] == 3
-    run_context_preparation(UUID(run_id))
-    assert client.get(base + "/preparations/" + run_id).json()["calls"] == 3
+    assert run(client, base, run_id)["calls"] == 3
 
 
 def test_stale_preparation_does_not_overwrite_edits(prepared):
     client, base, _, _, _, revision = prepared
-    extra = source(client, base)
-    run = client.post(
-        base + "/preparations",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": revision["id"],
-            "source_ids": [extra["id"]],
-        },
-    ).json()
-    changed = client.post(
-        base + "/revisions",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": revision["id"],
-            "leave_remaining_unresolved": True,
-        },
-    ).json()
-    run_context_preparation(UUID(run["id"]))
-    status = client.get(base + "/preparations/" + run["id"]).json()
+    _, _, run_id = enqueue(client, base, revision["id"])
+    changed = save(client, base, revision, leave_remaining_unresolved=True).json()
+    status = run(client, base, run_id)
     assert status["status"] == "failed" and "Context changed" in status["error"]
     assert client.get(base).json()["current_revision_id"] == changed["id"]
     with Session(engine()) as db:
-        assert "candidate" in db.get(ContextPreparation, UUID(run["id"])).steps
+        assert "candidate" in db.get(ContextPreparation, UUID(run_id)).steps
 
 
 def test_database_immutability_and_forged_citations(prepared):
-    client, base, material, _, operation, revision = prepared
+    client, base, material, _, run_id, revision = prepared
     for model, identity, values in [
         (SourceMaterial, material["id"], {"title": "changed"}),
         (ContextRevision, revision["id"], {"state": "reviewed"}),
-        (ContextPreparation, operation["id"], {"inputs": {}}),
+        (ContextPreparation, run_id, {"inputs": {}}),
     ]:
-        with Session(engine()) as db:
-            with pytest.raises(DBAPIError):
-                db.execute(update(model).where(model.id == UUID(identity)).values(**values))
-                db.commit()
+        with Session(engine()) as db, pytest.raises(DBAPIError):
+            db.execute(update(model).where(model.id == UUID(identity)).values(**values))
+            db.commit()
     existing = next(iter(revision["content"]["dataset"]["observations"].values()))
-    cite = deepcopy(existing["citations"][0])
-    cite["quote"] = "forged"
-    result = client.post(
-        base + "/revisions",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": revision["id"],
-            "edits": [
-                {
-                    "action": "add",
-                    "key": "dataset.population",
-                    "statement": {"value": "Claim", "citations": [cite]},
-                }
-            ],
-        },
-    )
+    cite = {**existing["citations"][0], "quote": "forged"}
+    statement = {"value": "Claim", "citations": [cite]}
+    result = save(client, base, revision, edits=[
+        {"action": "add", "key": "dataset.population", "statement": statement}
+    ])
     assert result.status_code == 422
     assert client.get(base).json()["current_revision_id"] == revision["id"]
 
 
 def test_invalid_model_citations_and_assessment_do_not_publish(owner, monkeypatch):
-    data = dataset(owner)
-    base = f"/api/versions/{data['version']['id']}/context"
-    material = source(owner, base)
+    base = workspace(owner)
+    _, _, run_id = enqueue(owner, base)
 
-    def bad(schema, system, payload, model):
-        result = scripted(schema, system, payload, model)
+    def bad(request):
+        result = scripted(request)
         result.statements[0].citations[0].source_line = 999
         return result
 
-    monkeypatch.setattr(model_access, "structured", model_double(bad))
-    run = owner.post(
-        base + "/preparations",
-        json={"submission_id": str(uuid4()), "expected_revision_id": None, "source_ids": [material["id"]]},
-    ).json()
-    run_context_preparation(UUID(run["id"]))
-    result = owner.get(base + "/preparations/" + run["id"]).json()
+    monkeypatch.setattr(model_access, "structured", bad)
+    result = run(owner, base, run_id)
     assert result["status"] == "failed" and result["stage"] == "rejected"
     assert owner.get(base).json()["current_revision_id"] is None
 
 
 def test_preparation_and_queue_are_one_transaction(owner, monkeypatch):
-    from sqlalchemy import select, text
-
     from backend.context.contracts import PrepareInput
-    from backend.context.delivery import ProcrastinateContextQueue
-    from backend.main import app
     from backend.models import ContextPack
     from backend.storage import files
 
-    data = dataset(owner)
-    version_id = UUID(data["version"]["id"])
-    base = f"/api/versions/{version_id}/context"
-    material = source(owner, base)
-    enqueue = ProcrastinateContextQueue.enqueue
+    version_id = UUID(dataset(owner)["version"]["id"])
+    material = source(owner, f"/api/versions/{version_id}/context")
+    insert = PostgresContext.add_preparation
 
-    def fail_after_queue(queue, identity):
-        enqueue(queue, identity)
+    def fail_after_both_writes(repository, operation):
+        assert operation.job_id is not None
+        insert(repository, operation)
         raise RuntimeError("crash before commit")
 
-    monkeypatch.setattr(ProcrastinateContextQueue, "enqueue", fail_after_queue)
+    monkeypatch.setattr(PostgresContext, "add_preparation", fail_after_both_writes)
     with Session(engine()) as db:
         before = db.scalar(text("SELECT count(*) FROM procrastinate_jobs"))
         version = dataset_reader(db).find_bound_version(version_id)
         assert version is not None
-        with pytest.raises(RuntimeError):
-            context_library(db, app.dependency_overrides[files]()).prepare(
+        with pytest.raises(RuntimeError, match="crash before commit"):
+            context_library(db, files()).prepare(
                 version,
                 PrepareInput(
                     submission_id=uuid4(), expected_revision_id=None, source_ids=[UUID(material["id"])]
@@ -580,72 +438,44 @@ def test_preparation_and_queue_are_one_transaction(owner, monkeypatch):
 
 
 def test_interrupted_worker_resumes_saved_step_and_enforces_budget(prepared, monkeypatch):
-    from sqlalchemy import update
-
     client, base, _, _, _, revision = prepared
-    material = source(client, base)
-    run = client.post(
-        base + "/preparations",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": revision["id"],
-            "source_ids": [material["id"]],
-        },
-    ).json()
+    _, _, run_id = enqueue(client, base, revision["id"])
 
-    def interrupted(schema, system, payload, model):
-        if schema is Assessment:
+    def interrupted(request):
+        if request.response_model is Assessment:
             raise KeyboardInterrupt("worker terminated")
-        return scripted(schema, system, payload, model)
+        return scripted(request)
 
-    monkeypatch.setattr(model_access, "structured", model_double(interrupted))
+    monkeypatch.setattr(model_access, "structured", interrupted)
     with pytest.raises(KeyboardInterrupt):
-        run_context_preparation(UUID(run["id"]))
+        run_context_preparation(UUID(run_id))
     with Session(engine()) as db:
-        record = db.get(ContextPreparation, UUID(run["id"]))
+        record = db.get(ContextPreparation, UUID(run_id))
         assert record.calls == 2 and "extract" in record.steps
-    monkeypatch.setattr(model_access, "structured", model_double(scripted))
-    run_context_preparation(UUID(run["id"]))
-    done = client.get(base + "/preparations/" + run["id"]).json()
+    monkeypatch.setattr(model_access, "structured", scripted)
+    done = run(client, base, run_id)
     assert done["status"] == "succeeded" and done["calls"] == 3
     # A separate interrupted job with all four reservations used cannot make another call.
-    material = source(client, base)
-    run = client.post(
-        base + "/preparations",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": done["result_revision_id"],
-            "source_ids": [material["id"]],
-        },
-    ).json()
+    _, _, run_id = enqueue(client, base, done["result_revision_id"])
     with Session(engine()) as db:
         db.execute(
             update(ContextPreparation)
-            .where(ContextPreparation.id == UUID(run["id"]))
+            .where(ContextPreparation.id == UUID(run_id))
             .values(calls=4, status="running")
         )
         db.commit()
-    monkeypatch.setattr(model_access, "structured", model_double(lambda *args: pytest.fail("budget exceeded")))
-    run_context_preparation(UUID(run["id"]))
-    assert client.get(base + "/preparations/" + run["id"]).json()["status"] == "failed"
+    monkeypatch.setattr(model_access, "structured", lambda request: pytest.fail("budget exceeded"))
+    assert run(client, base, run_id)["status"] == "failed"
 
 
 def test_review_does_not_review_relationship_and_source_membership_is_frozen(prepared):
-    from sqlalchemy import text
-
-    client, base, material, _, _, revision = prepared
+    client, base, _, _, _, revision = prepared
     cid = next(
         k for k, column in revision["content"]["columns"].items() if column["identity"]["position"] == 0
     )
     definition = next(iter(revision["content"]["columns"][cid]["definition"]))
-    response = client.post(
-        base + "/revisions",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": revision["id"],
-            "edits": [{"action": "review", "key": f"columns.{cid}.definition.{definition}"}],
-        },
-    )
+    key = f"columns.{cid}.definition.{definition}"
+    response = save(client, base, revision, edits=[{"action": "review", "key": key}])
     assert response.status_code == 201, response.text
     new = response.json()
     assert all(r["status"] == "proposed" for r in new["content"]["relationships"].values())
@@ -711,14 +541,8 @@ def test_descriptive_multiparty_relations_and_derived_index(prepared):
         assert f"relationships.{rid}" in view["included_keys"]
     assert client.get(base + f"/revisions/{original['id']}").json() == original
     rid = next(iter(added))
-    withdrawn = client.post(
-        base + "/revisions",
-        json={
-            "submission_id": str(uuid4()),
-            "expected_revision_id": saved["id"],
-            "edits": [{"action": "withdraw", "key": f"relationships.{rid}", "reason": "Account retracted."}],
-        },
-    ).json()
+    edit = {"action": "withdraw", "key": f"relationships.{rid}", "reason": "Account retracted."}
+    withdrawn = save(client, base, saved, edits=[edit]).json()
     view = client.get(
         base + f"/revisions/{withdrawn['id']}/read", params={"key": f"relationships.{rid}"}
     ).json()
@@ -739,14 +563,10 @@ def test_unchanged_saves_do_not_create_revisions(prepared):
     assert reviewed.status_code == 201, reviewed.text
     saved = reviewed.json()
     key = "dataset.observations." + next(iter(saved["content"]["dataset"]["observations"]))
-    repeated = {
-        "submission_id": str(uuid4()),
-        "expected_revision_id": saved["id"],
-        "state": "reviewed",
-        "leave_remaining_unresolved": True,
-        "edits": [{"action": "unresolved", "key": key}],
-    }
-    response = client.post(base + "/revisions", json=repeated)
+    response = save(
+        client, base, saved, state="reviewed", leave_remaining_unresolved=True,
+        edits=[{"action": "unresolved", "key": key}],
+    )
     assert response.status_code == 422, response.text
     assert len(client.get(base).json()["revisions"]) == 2
     assert client.get(base + f"/revisions/{original['id']}").json() == original

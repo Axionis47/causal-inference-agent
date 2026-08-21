@@ -16,12 +16,27 @@ class CreateConversation(Contract):
     context_revision_id: UUID | None = None
 
 
+class SaveQuestion(Contract):
+    submission_id: UUID
+    expected_context_revision_id: UUID
+    expected_question_id: UUID | None
+    question: str = Field(min_length=1, max_length=8000)
+
+
 class SendTurn(Contract):
     submission_id: UUID
     expected_turn: int = Field(ge=0)
     text: str = Field(min_length=1, max_length=8000)
     artifact_ids: list[UUID] = Field(default_factory=list, max_length=4)
+    analysis_ids: list[UUID] = Field(default_factory=list, max_length=4, description="Selected published run IDs from this conversation.")
     mode: Literal["chat", "context"] = "chat"
+
+    @model_validator(mode="after")
+    def unique_attachments(self) -> "SendTurn":
+        selected = self.artifact_ids + self.analysis_ids
+        if len(selected) > 4 or len(set(selected)) != len(selected):
+            raise ValueError("Attach at most four distinct artifacts or published results in total.")
+        return self
 
 
 class ConversationView(Contract):
@@ -33,7 +48,6 @@ class ConversationView(Contract):
 
 
 class Interpretation(Contract):
-    analysis_ids: list[UUID] = Field(default_factory=list, max_length=4, description="Saved analyses needed for this discussion. Select exact IDs from the analyses catalogue, separately from chat artifact IDs. No selection is needed for general conversation.")
     exploration: str = Field(
         default="",
         max_length=8000,
@@ -43,11 +57,6 @@ class Interpretation(Contract):
         default="",
         max_length=8000,
         description="Exact passage from the CURRENT message requesting computation or a visualization/refinement. Empty for discussion.",
-    )
-    artifact_ids: list[UUID] = Field(
-        default_factory=list,
-        max_length=4,
-        description="Earlier artifacts explicitly referred to by this request, using supplied identities only.",
     )
 
 
@@ -91,11 +100,23 @@ class ScriptAttempt(Contract):
     stderr: str
 
 
+TurnStatus = Literal["queued", "running", "succeeded", "failed"]
+
+
+class TurnProgress(Contract):
+    id: UUID
+    status: TurnStatus
+    stage: str
+    calls: int
+    updated_at: datetime
+    terminal: bool
+
+
 class TurnView(Contract):
     id: UUID
     number: int
     text: str
-    status: Literal["queued", "running", "succeeded", "failed"]
+    status: TurnStatus
     stage: str
     calls: int
     reply: Reply | None
@@ -107,9 +128,11 @@ class TurnView(Contract):
     mode: Literal["chat", "context"] = "chat"
     context_revision_id: UUID | None = None
     applied_revision_id: UUID | None = None
+    question_id: UUID | None = None
 
 
 class ConversationDetail(ConversationView):
+    question_id: UUID | None = None
     turns: list[TurnView]
     artifacts: list[ArtifactView]
     newer_context_available: bool

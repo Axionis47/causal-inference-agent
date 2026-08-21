@@ -2,7 +2,6 @@
 
 import json
 import re
-import subprocess
 from collections import defaultdict
 from collections.abc import Callable
 from functools import cache, partial
@@ -14,13 +13,13 @@ from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
-from sqlalchemy import select, text
+from sqlalchemy import BigInteger, Select, select, text
 from sqlalchemy.orm import Session
 
 from backend import model_access
 from backend.analysis_run.application import AnalysisRuns
 from backend.analysis_run.contracts import DESIGN_SCOPES
-from backend.analysis_run.design import RESPONSE_LIMIT_REPAIR, DesignController, output_allowance
+from backend.analysis_run.design import DesignController, output_allowance
 from backend.analysis_run.design_contracts import (
     STEP_INPUT_REFERENCES,
     CodingEnvironment,
@@ -33,9 +32,15 @@ from backend.analysis_run.design_contracts import (
     WorkPlan,
     scientific_response_schema,
 )
-from backend.analysis_run.design_ports import DesignConflict, DesignProviderUnavailable
+from backend.analysis_run.design_ports import DesignConflict
 from backend.analysis_run.design_temporal import TemporalInspection
+from backend.analysis_run.evidence import evidence_bytes
 from backend.analysis_run.handoffs import Handoffs
+from backend.analysis_run.model import (
+    RESPONSE_LIMIT_REPAIR,
+    AnalysisProviderUnavailable,
+    AnalysisResponseLimit,
+)
 from backend.analysis_run.policy import MAX_PARAMETER_ITEMS, NAME_PATTERN, Parameter
 from backend.analysis_run.program_contracts import ReferenceSubmission
 from backend.config import settings
@@ -47,10 +52,11 @@ from backend.models import ExperimentDesignState, ExperimentRun
 from backend.storage import files
 
 
+class SelectionError(ValueError):
+    """Safe repair guidance produced by our reference decoder."""
+
+
 def _validation_hint(error: model_access.InvalidModelOutput, schema: type[BaseModel]) -> str:
-    _, metrics = model_access.response_artifacts(error)
-    if metrics.get("finish_reason") == "MAX_TOKENS":
-        return RESPONSE_LIMIT_REPAIR
     allowed: set[str] = set()
 
     def fields(node: object) -> None:
@@ -156,20 +162,20 @@ def _decode_anchored_literals(window: dict[str, Any], policy: dict[str, Any]) ->
     if "period_labels" not in window and "month_span" not in window:
         return
     if "period_labels" in window and "month_span" in window:
-        raise ValueError("Provide one anchored calendar representation, either month_span or period_labels.")
+        raise SelectionError("Provide one anchored calendar representation, either month_span or period_labels.")
     checks, steps = policy.get("checks"), policy.get("steps")
     if not isinstance(checks, list) or not isinstance(steps, list):
-        raise ValueError("Attach anchored period labels to a required policy.checks entry with an existing step_id.")
+        raise SelectionError("Attach anchored period labels to a required policy.checks entry with an existing step_id.")
     check = next((item for item in checks if isinstance(item, dict) and item.get("id") == window.get("check_id")), None)
     step = next((item for item in steps if isinstance(item, dict) and check and item.get("id") == check.get("step_id")), None)
     if check is None:
-        raise ValueError("Attach anchored period labels using anchored_window.check_id from policy.checks[].id. A step or output ID does not select a check.")
+        raise SelectionError("Attach anchored period labels using anchored_window.check_id from policy.checks[].id. A step or output ID does not select a check.")
     if step is None or not isinstance(method := step.get("method"), dict):
-        raise ValueError("Attach anchored period labels using a check whose step_id copies an exact policy.steps[].id.")
+        raise SelectionError("Attach anchored period labels using a check whose step_id copies an exact policy.steps[].id.")
     span = window.pop("month_span", None)
     labels = window.pop("period_labels", span)
     if span is None and isinstance(labels, list) and len(labels) > MAX_PARAMETER_ITEMS:
-        raise ValueError(
+        raise SelectionError(
             f"Attach anchored period labels with at most {MAX_PARAMETER_ITEMS} exact periods. "
             "For a contiguous monthly window, use the exact inclusive month_span endpoints instead."
         )
@@ -187,14 +193,14 @@ def _decode_anchored_literals(window: dict[str, Any], policy: dict[str, Any]) ->
     scalar_kind = "integer" if isinstance(labels, list) and all(type(item) is int for item in labels) else "text"
     parameters = method.setdefault("parameters", [])
     if not isinstance(parameters, list) or any(not isinstance(item, dict) for item in parameters):
-        raise ValueError("Return the anchored check step's method parameters as a list of typed records.")
+        raise SelectionError("Return the anchored check step's method parameters as a list of typed records.")
 
     def add(field: str, default_name: str, kind: str, value: object) -> None:
         name = window.get(field) or default_name
         item = Parameter.model_validate({"name": name, "kind": kind, "value": value})
         present = [index for index, parameter in enumerate(parameters) if parameter.get("name") == name]
         if len(present) > 1:
-            raise ValueError(f"Declare the anchored check parameter {item.name} at most once.")
+            raise SelectionError(f"Declare the anchored check parameter {item.name} at most once.")
         serialized = item.model_dump(mode="json")
         if not present:
             parameters.append(serialized)
@@ -204,7 +210,7 @@ def _decode_anchored_literals(window: dict[str, Any], policy: dict[str, Any]) ->
             if other.kind == item.kind and item.kind.endswith("_list") and other.value == []:
                 parameters[index] = serialized
             elif other != item:
-                raise ValueError(
+                raise SelectionError(
                     f"The anchored value for {item.name} differs from its declared check parameter. "
                     "Supply the value once in anchored_window, or repeat the same typed value."
                 )
@@ -225,9 +231,7 @@ def _decode_policy_bindings(
     if not isinstance(data, dict) or not isinstance(data.get("bindings"), list):
         return raw
     aliases: dict[str, list[str]] = defaultdict(list)
-    identities = {alias: identity for identity, alias in offered.items()}
-    if labels:
-        identities = {**labels, **identities}
+    identities = (labels or {}) | {alias: identity for identity, alias in offered.items()}
     for item in data["bindings"]:
         if not isinstance(item, dict):
             continue
@@ -236,7 +240,7 @@ def _decode_policy_bindings(
             identity = item["column_id"] = identities[identity]
         if identity is None:
             if not isinstance(alias, str) or alias not in identities:
-                raise ValueError("Use the exact DataBinding.id from offered column_bindings. Do not invent a binding alias.")
+                raise SelectionError("Use the exact DataBinding.id from offered column_bindings. Do not invent a binding alias.")
             identity = item["column_id"] = identities[alias]
         if not isinstance(identity, str) or identity not in offered or not isinstance(alias, str):
             continue
@@ -251,127 +255,108 @@ def _decode_policy_bindings(
     def resolve(value: Any) -> Any:
         return exact.get(value, value) if isinstance(value, str) else value
 
-    steps = policy.get("steps")
-    if isinstance(steps, list):
-        for step in steps:
-            if isinstance(step, dict):
-                _decode_method_parameters(step, resolve)
+    def records(items: object) -> list[dict[str, Any]]:
+        # Leave malformed entries in the raw response for schema validation.
+        return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+    steps = records(policy.get("steps"))
+    outputs: dict[str, Any] = {}
+    qualified: dict[str, str] = {}
+    for step in steps:
+        _decode_method_parameters(step, resolve)
+        for output in records(step.get("outputs")):
+            if isinstance(key := output.get("id"), str):
+                outputs[key] = output.get("shape")
+                if isinstance(step.get("id"), str):
+                    qualified[f"{step['id']}.{key}"] = key
     if isinstance(window := data.get("anchored_window"), dict):
         window["period_binding"] = resolve(window.get("period_binding"))
         if isinstance(units := window.get("unit_bindings"), list):
             window["unit_bindings"] = [resolve(value) for value in units]
         _decode_anchored_literals(window, policy)
-    unit_keys = data.get("unit_keys")
-    if isinstance(unit_keys, list):
+    if isinstance(unit_keys := data.get("unit_keys"), list):
         data["unit_keys"] = [resolve(value) for value in unit_keys]
-    joins = data.get("joins")
-    if isinstance(joins, list):
-        for join in joins:
-            if isinstance(join, dict) and isinstance(join.get("key_bindings"), list):
-                join["key_bindings"] = [resolve(value) for value in join["key_bindings"]]
-    if isinstance(steps, list):
-        table_refs = set(value for value in data.get("source_views", []) if isinstance(value, str))
-        column_refs = set(exact.values())
-        outputs = {
-            item["id"]: item.get("shape")
-            for step in steps if isinstance(step, dict) and isinstance(step.get("outputs"), list)
-            for item in step["outputs"] if isinstance(item, dict) and isinstance(item.get("id"), str)
-        }
-        table_outputs = {key for key, kind in outputs.items() if kind == "data"}
-        table_values = table_refs | table_outputs
-        qualified = {
-            f"{step['id']}.{item['id']}": item["id"]
-            for step in steps if isinstance(step, dict) and isinstance(step.get("id"), str)
-            and isinstance(step.get("outputs"), list)
-            for item in step["outputs"] if isinstance(item, dict) and isinstance(item.get("id"), str)
-        }
-        refs = {
-            "table": table_values, "column_values": column_refs, "column_label": column_refs, "output": set(outputs),
-            "table_column": table_values, "table_column_label": table_values,
-        }
-        selectors = {"column_label": "binding_name", "table_column": "table_column", "table_column_label": "table_column_name"}
-        for step in steps:
-            if not isinstance(step, dict) or not isinstance(step.get("inputs"), list):
+    for join in records(data.get("joins")):
+        if isinstance(join.get("key_bindings"), list):
+            join["key_bindings"] = [resolve(value) for value in join["key_bindings"]]
+
+    tables = {key for key, shape in outputs.items() if shape == "data"}
+    tables.update(value for value in data.get("source_views", []) if isinstance(value, str))
+    columns = set(exact.values())
+    refs = {
+        "table": tables, "column_values": columns, "column_label": columns, "output": set(outputs),
+        "table_column": tables, "table_column_label": tables,
+    }
+    access = {"column_label": "binding_name", "table_column": "table_column", "table_column_label": "table_column_name"}
+    guidance = (
+        "Use table for a source view or table output, column_values or column_label for a bound column, "
+        "or output for a predecessor output."
+    )
+    for step in steps:
+        for item in records(step.get("inputs")):
+            kind = item.get("kind")
+            selector = STEP_INPUT_REFERENCES.get(kind) if isinstance(kind, str) else None
+            if selector and selector in item:
+                if "reference" in item and item["reference"] != item[selector]:
+                    raise SelectionError("Use table for a source view and copy only one reference for each step input.")
+                item["reference"] = item.pop(selector)
+            if "reference" not in item:
                 continue
-            for item in step["inputs"]:
-                if isinstance(item, dict) and isinstance(kind := item.get("kind"), str):
-                    selector = STEP_INPUT_REFERENCES.get(kind)
-                    if selector is not None and selector in item:
-                        if "reference" in item and item["reference"] != item[selector]:
-                            raise ValueError("Use table for a source view and copy only one reference for each step input.")
-                        item["reference"] = item.pop(selector)
-                if isinstance(item, dict) and "reference" in item:
-                    reference = item["reference"] = resolve(item["reference"])
-                    if "kind" not in item:
-                        continue
-                    kind = item.pop("kind")
-                    if isinstance(reference, str):
-                        reference = item["reference"] = qualified.get(reference, reference)
-                    if (
-                        isinstance(kind, str) and kind in {"table_column", "table_column_label"}
-                        and isinstance(reference, str) and reference not in table_values
-                    ):
-                        prefixes = [name for name in table_values if reference.startswith(name + ".")]
-                        if prefixes:
-                            table = max(prefixes, key=len)
-                            selected = reference[len(table) + 1:]
-                            if selected and item.get("column_name") in (None, selected):
-                                item["column_name"] = selected
-                                reference = item["reference"] = table
-                    if isinstance(reference, str) and reference in table_values and item.get("column_name"):
-                        kind = {"column_values": "table_column", "column_label": "table_column_label"}.get(kind, kind) if isinstance(kind, str) else kind
-                    if (
-                        isinstance(kind, str) and kind in {"table_column", "table_column_label"}
-                        and isinstance(reference, str) and reference in column_refs
-                        and (not item.get("column_name") or resolve(item["column_name"]) == reference)
-                    ):
-                        kind = "column_values" if kind == "table_column" else "column_label"
-                        item.pop("column_name", None)
-                    if not isinstance(kind, str) or kind not in refs:
-                        raise ValueError("Use table for a source view or table output, column_values or column_label for a bound column, or output for a predecessor output.")
-                    if not isinstance(reference, str) or reference not in refs[kind]:
-                        role = item.get("name", "")
-                        if not isinstance(role, str) or re.fullmatch(NAME_PATTERN, role) is None:
-                            role = "input"
-                        allowed = ", ".join(sorted(ref for ref in refs[kind] if re.fullmatch(NAME_PATTERN, ref))[:8])
-                        raise ValueError(f"Use table for a source view or table output, column_values or column_label for a bound column, or output for a predecessor output. Input {role} of kind {kind} needs one of: {allowed or 'none declared'}.")
-                    item["access"] = selectors.get(kind)
+            reference = item["reference"] = resolve(item["reference"])
+            if "kind" not in item:
+                continue
+            kind = item.pop("kind")
+            if not isinstance(kind, str) or kind not in refs:
+                raise SelectionError(guidance)
+            if isinstance(reference, str):
+                reference = qualified.get(reference, reference)
+                if kind in {"table_column", "table_column_label"} and reference not in tables:
+                    table = max((name for name in tables if reference.startswith(name + ".")), key=len, default=None)
+                    if table is not None:
+                        selected = reference[len(table) + 1:]
+                        if selected and item.get("column_name") in (None, selected):
+                            item["column_name"] = selected
+                            reference = table
+                if reference in tables and item.get("column_name"):
+                    kind = {"column_values": "table_column", "column_label": "table_column_label"}.get(kind, kind)
+                if (kind in {"table_column", "table_column_label"} and reference in columns
+                        and (not item.get("column_name") or resolve(item["column_name"]) == reference)):
+                    kind = "column_values" if kind == "table_column" else "column_label"
+                    item.pop("column_name", None)
+            if not isinstance(reference, str) or reference not in refs[kind]:
+                role = item.get("name", "")
+                if not isinstance(role, str) or re.fullmatch(NAME_PATTERN, role) is None:
+                    role = "input"
+                allowed = ", ".join(sorted(ref for ref in refs[kind] if re.fullmatch(NAME_PATTERN, ref))[:8])
+                raise SelectionError(f"{guidance} Input {role} of kind {kind} needs one of: {allowed or 'none declared'}.")
+            item["reference"] = reference
+            item["access"] = access.get(kind)
     return raw
 
 
 def _decode_coverage(
-    raw: dict[str, Any], columns: dict[str, str], labels: dict[str, str] | None = None,
+    raw: dict[str, Any], columns: dict[str, str],
 ) -> dict[str, Any]:
     entries = raw.get("dispositions")
     if not isinstance(entries, dict) or entries.keys() != columns.keys():
-        raise ValueError("Return exactly one column disposition for each inventory review_key.")
-    aliases = labels or {}
-    selector_pattern = re.compile(r"\b(?:" + "|".join(re.escape(key) for key in aliases) + r")\b") if aliases else None
-
-    def name_columns(value: object) -> object:
-        if isinstance(value, str) and selector_pattern is not None:
-            return selector_pattern.sub(lambda match: aliases[match[0]], value)
-        return value
-
-    reasons = name_columns(raw.get("reason"))
+        raise SelectionError("Return exactly one column disposition for each inventory review_key.")
+    # Review keys have meaning only in the two typed selectors, never inside prose.
+    reasons = raw.get("reason")
     by_disposition: dict[str, list[str]] = defaultdict(list)
     for key, column in columns.items():
         value = entries[key]
         if not isinstance(value, str):
-            raise ValueError("Return exactly one column disposition for each inventory review_key.")
+            raise SelectionError("Return exactly one column disposition for each inventory review_key.")
         by_disposition[value].append(column)
     supplied = raw.get("synthesis_updates", [])
     if not isinstance(supplied, list):
-        raise ValueError("Return synthesis_updates as an array.")
+        raise SelectionError("Return synthesis_updates as an array.")
     updates = []
     for item in supplied:
         keys = item.get("column_ids") if isinstance(item, dict) else None
         if not isinstance(keys, list) or any(not isinstance(key, str) or key not in columns for key in keys):
-            raise ValueError("Use only current inventory review_key values in synthesis_updates.column_ids.")
-        updates.append({
-            **item, "column_ids": [columns[key] for key in keys],
-            "statement": name_columns(item.get("statement")),
-        })
+            raise SelectionError("Use only current inventory review_key values in synthesis_updates.column_ids.")
+        updates.append({**item, "column_ids": [columns[key] for key in keys]})
     return {
         "groups": [{"disposition": value, "column_ids": ids, "reason": reasons}
                    for value, ids in by_disposition.items()],
@@ -408,6 +393,11 @@ def _scope_review_transport(schema: dict[str, Any], payload: dict[str, object]) 
     fields = schema.pop("properties")
     schema.pop("required")
     schema.pop("type")
+    challenge = payload.get("review_mode") == "challenge"
+    acceptance = (
+        ("accept", "scientific_checks", {"$ref": "#/$defs/ScientificChecks"})
+        if challenge else ("accept", "assessments", fields["assessments"])
+    )
     schema["anyOf"] = [
         {"type": "object", "required": ["action", "summary", support], "properties": {
             "action": {"type": "string", "enum": [action]},
@@ -415,21 +405,27 @@ def _scope_review_transport(schema: dict[str, Any], payload: dict[str, object]) 
             support: schema_field,
         }}
         for action, support, schema_field in (
-            ("accept", "assessments", fields["assessments"]),
+            acceptance,
             ("material_objection", "objections", fields["objections"]),
             ("evidence_needed", "followup", {"$ref": "#/$defs/WorkPlan"}),
             ("unresolved", "limitation_evidence_keys", fields["limitation_evidence_keys"]),
         )
     ]
-    if payload.get("review_mode") == "challenge":
-        acceptance = schema["anyOf"][0]
-        acceptance["required"].remove("assessments")
-        acceptance["required"].append("scientific_checks")
-        acceptance["properties"].pop("assessments")
-        acceptance["properties"]["scientific_checks"] = {"$ref": "#/$defs/ScientificChecks"}
+    if challenge:
+        checks = schema["$defs"]["ScientificChecks"]
+        if payload.get("required_scope_resolutions"):
+            checks["required"].append("scope_resolutions")
+        else:
+            checks["properties"].pop("scope_resolutions", None)
+            schema["$defs"].pop("ScopeResolution", None)
         schema["$defs"].pop("MaterialAssessment", None)
         return
     schema["$defs"].pop("ScientificChecks", None)
+    schema["$defs"].pop("ScopeResolution", None)
+    accepted = schema["anyOf"][0]
+    for name in ("needs_anchored_periods", "needs_anchored_roster"):
+        accepted["properties"][name] = {"type": "boolean"}
+        accepted["required"].append(name)
     assumptions = payload.get("review_conditional_claim_ids")
     if not isinstance(assumptions, list):
         return
@@ -454,18 +450,9 @@ class VertexDesign:
             choices["claim_ids"] = [value for value in claim_ids if isinstance(value, str)]
         inventory = payload.get("inventory")
         coverage_columns: dict[str, str] = {}
-        coverage_labels: dict[str, str] = {}
         if schema is CoverageReview and isinstance(inventory, list):
-            source_labels = [row["label"] for row in inventory if isinstance(row.get("label"), str)]
-            prefix = "c"
-            while any(re.search(rf"\b{prefix}[1-9]\d*\b", label) for label in source_labels):
-                prefix = f"review_{prefix}"
-            keyed = [
-                {**row, "review_key": f"{prefix}{index}"}
-                for index, row in enumerate(inventory, 1)
-            ]
+            keyed = [{**row, "review_key": f"c{index}"} for index, row in enumerate(inventory, 1)]
             coverage_columns = {row["review_key"]: row["id"] for row in keyed}
-            coverage_labels = {row["review_key"]: row["label"] for row in keyed if isinstance(row.get("label"), str)}
             payload = {**payload, "inventory": keyed}
         offered = {}
         unique_labels = {}
@@ -513,13 +500,16 @@ class VertexDesign:
                 "Give one concise reason describing the classification. Use actual column labels in prose, "
                 "including synthesis statements. Review keys are temporary selectors for this page."
             )
-            decode = partial(_decode_coverage, columns=coverage_columns, labels=coverage_labels)
+            decode = partial(_decode_coverage, columns=coverage_columns)
         if schema is ReferenceSubmission:
             transport["properties"].pop("cases", None)
-        if schema is ScientificReview:
-            for field in ("needs_anchored_periods", "needs_anchored_roster"):
-                transport["properties"].pop(field, None)
         if schema in (WorkPlan, ScientificReview):
+            if schema is WorkPlan and payload.get("role") == "skeptic":
+                transport["required"].append("source_row_key")
+            else:
+                plan = transport["$defs"].get("WorkPlan", transport)
+                plan["properties"].pop("source_row_key", None)
+                transport["$defs"].pop("SourceRowKey", None)
             inspection = payload.get("temporal_inspection")
             _scope_temporal_transport(transport, inspection.get("kind") if isinstance(inspection, dict) else None)
         if schema is ScientificReview:
@@ -538,7 +528,7 @@ class VertexDesign:
             )
         model = settings().gemini_model
         if not model_access.supports_thinking_level(model):
-            raise DesignProviderUnavailable("Experiment Analysis requires Gemini 3.8 Flash with reasoning enabled.")
+            raise AnalysisProviderUnavailable("Experiment Analysis requires Gemini 3.8 Flash with reasoning enabled.")
         allowance = max_output_tokens or output_allowance(schema, payload)
         try:
             return cast(T, model_access.structured(model_access.prepare(
@@ -546,58 +536,21 @@ class VertexDesign:
                 schema_format="response_json_schema", encoded_schema=raw_schema,
                 reference_decoder=decode, thinking_level="MEDIUM",
             )))
-        except model_access.InvalidModelOutput as error:
-            raise DesignProviderUnavailable(_validation_hint(error, schema), _observed_tokens(error)) from None
-        except model_access.ProviderResponseError as error:
+        except (model_access.InvalidModelOutput, model_access.ProviderResponseError) as error:
             _, metrics = model_access.response_artifacts(error)
+            tokens = _observed_tokens(error)
             if metrics.get("finish_reason") == "MAX_TOKENS":
-                raise DesignProviderUnavailable(RESPONSE_LIMIT_REPAIR, _observed_tokens(error)) from None
-            reason = str(error)
-            hint = reason.removeprefix("Invalid reference selection: ") if reason.startswith(
-                "Invalid reference selection: Use table for"
-            ) else "Return one complete object matching the requested schema."
-            if reason.startswith((
-                "Invalid reference selection: Return exactly one column disposition",
-                "Invalid reference selection: Use the exact DataBinding.id",
-                "Invalid reference selection: Use only current inventory review_key values",
-                "Invalid reference selection: Attach anchored period labels",
-                "Invalid reference selection: Provide one anchored calendar representation",
-                "Invalid reference selection: The anchored value for ",
-                "Invalid reference selection: Declare the anchored check parameter ",
-            )):
-                hint = reason.removeprefix("Invalid reference selection: ")
-            raise DesignProviderUnavailable(hint, _observed_tokens(error)) from None
+                raise AnalysisResponseLimit(RESPONSE_LIMIT_REPAIR, tokens) from None
+            if isinstance(error, model_access.InvalidModelOutput):
+                hint = _validation_hint(error, schema)
+            elif isinstance(error.__cause__, SelectionError):
+                hint = str(error.__cause__)
+            else:
+                hint = "Return one complete object matching the requested schema."
+            raise AnalysisProviderUnavailable(hint, tokens) from None
         except Exception:
             # Provider payloads and exception text are not admitted evidence.
-            raise DesignProviderUnavailable("The Design model did not return a usable response.") from None
-
-
-class ReadOnlyMetadataBash:
-    """Run fixed probes on admitted identifiers, with no rows or filesystem input."""
-
-    _scripts = {
-        "distinct_metadata_keys": 'seen=(); while IFS= read -r k; do '
-        'for prior in "${seen[@]}"; do [[ "$k" != "$prior" ]] || exit 3; done; seen+=("$k"); done',
-        "stable_column_id_format": 'while IFS= read -r k; do '
-        '[[ "$k" =~ ^[[:xdigit:]]{32}$ ]] || exit 3; done',
-    }
-
-    def run(self, name: str, keys: list[str]) -> str:
-        if (name not in self._scripts or not keys
-            or any(re.fullmatch(r"[a-zA-Z0-9._:-]{1,250}", key) is None for key in keys)):
-            raise OSError("The metadata probe is not available for this input.")
-        try:
-            completed = subprocess.run(
-                ["bash", "--noprofile", "--norc", "-c", self._scripts[name]],
-                input="\n".join(keys) + "\n", text=True, capture_output=True,
-                cwd=Path("/"), env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, timeout=3, check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            raise OSError("The isolated metadata probe did not complete.") from None
-        if completed.returncode not in {0, 3}:
-            raise OSError("The isolated metadata probe could not verify the requested identifiers.")
-        result = "passed" if completed.returncode == 0 else "failed"
-        return f"{name}: {result} for {len(keys)} exact metadata identities."
+            raise AnalysisProviderUnavailable("The Design model did not return a usable response.") from None
 
 
 class WorkflowState(TypedDict):
@@ -626,7 +579,7 @@ def _graph(controller: DesignController, store: ExperimentDesignStore, identity:
         return END if current in {"accepted", "stopped", "yielded"} else current
 
     scheduled = (
-        "coverage", "skeptic_plan", "author_plan", "proposal", "critique", "reconsider", "seal",
+        "coverage", "skeptic_plan", "author_plan", "proposal", "critique", "reconsider", "coding_review", "seal",
     )
     graph = StateGraph(WorkflowState)
     # Graph state is a dispatch cursor only. Each completed node and provider
@@ -663,8 +616,8 @@ def process(identity: UUID, delivery_id: int | None = None) -> None:
                 selected = app.frozen_inputs(transaction, run.owner_id, run)
                 read_csv = cache(partial(dataset_reader(db).read_bound_csv, selected.version.id, selected.version.sha256))
                 controller = DesignController(
-                    store, VertexDesign(), ReadOnlyMetadataBash(), run, selected,
-                    lambda query: app.evidence(transaction, run.owner_id, identity, "design", query),
+                    store, VertexDesign(), run, selected,
+                    lambda query: evidence_bytes(run, run.owner_id, "design", selected, transaction.source_text, query),
                     should_yield=lambda: monotonic() >= deadline,
                     token_ceiling=settings().experiment_design_token_ceiling,
                     observed_tokens=_observed_tokens,
@@ -672,6 +625,7 @@ def process(identity: UUID, delivery_id: int | None = None) -> None:
                         read_csv(),
                         selected.version.column_names,
                     )),
+                    environment=fixed_environment(),
                     temporal_inspection=TemporalInspection.from_frozen(selected, read_csv),
                 )
                 _graph(controller, store, identity)
@@ -691,8 +645,11 @@ def read_coding_handoff(
             ExperimentDesignStore(db), run, expected_revision=expected_revision, expected_digest=expected_digest,
         )
 
+    environment = fixed_environment()
+    if not policy.coding_review or policy.coding_review.requirements_sha256 != environment.requirements_sha256:
+        raise DesignConflict("The reviewed numerical environment has changed. Start a new analysis.")
     return CodingHandoff(
-        policy=policy, environment=fixed_environment(),
+        policy=policy, environment=environment,
         column_names={item.column_id: item.name for item in frozen.column_roster},
     )
 
@@ -730,24 +687,24 @@ def register_material_finding(
         )
 
 
-def mark_failed(delivery_ids: list[int]) -> None:
-    if not delivery_ids:
-        return
+def mark_failed(delivery_ids: Select[int]) -> None:
     with Session(engine()) as db:
-        matched = list(db.scalars(select(ExperimentDesignState.run_id).where(
-            ExperimentDesignState.checkpoint["active_delivery_id"].as_integer().in_(delivery_ids),
-        )))
-        for identity in matched:
-            run = db.get(ExperimentRun, identity)
-            assert run is not None
+        checkpoint = ExperimentDesignState.checkpoint
+        active = checkpoint["active_delivery_id"].astext.cast(BigInteger)
+        matched = db.execute(
+            select(ExperimentRun.id, ExperimentRun.owner_id, active)
+            .join(ExperimentDesignState, ExperimentDesignState.run_id == ExperimentRun.id)
+            .where(active.in_(delivery_ids), checkpoint["phase"].astext.notin_(["accepted", "stopped"]))
+        ).all()
+        for identity, owner_id, delivery_id in matched:
             transaction = ExperimentTransaction(db, files())
-            owned = transaction.owned_run(run.owner_id, identity)
+            owned = transaction.owned_run(owner_id, identity)
             store = ExperimentDesignStore(db)
             saved = store.checkpoint(identity)
             if owned is None or saved is None:
                 continue
             version, state = saved
-            if state.active_delivery_id not in delivery_ids or state.phase in {"accepted", "stopped"} or state.disposition:
+            if state.active_delivery_id != delivery_id or state.phase in {"accepted", "stopped"} or state.disposition:
                 continue
             state.phase = "stopped"
             state.disposition = DesignDisposition(

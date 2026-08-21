@@ -2,7 +2,6 @@ from dataclasses import replace
 from uuid import uuid4
 
 from backend.analysis_run.design_temporal import (
-    TIMING_PREFIX,
     TemporalAuthority,
     TemporalInspection,
     TemporalRequest,
@@ -73,9 +72,11 @@ def test_inconsistent_adoption_cannot_relabel_post_treatment_outcomes():
 def test_temporal_authority_requires_one_reviewed_frozen_declaration():
     source = SourceReference(kind="review", id=uuid4(), author_id=uuid4())
     timing = DatasetStatement(
-        value=TIMING_PREFIX + MONTHLY.model_dump_json(exclude_none=True), source=source, status="reviewed",
+        value="The monthly policy started in January 1983.", source=source, status="reviewed",
     )
-    content = ContextContent(dataset=DatasetContext(study_process={"timing": timing}))
+    from backend.context.contracts import ReviewedTiming
+    declaration = ReviewedTiming(source_key="dataset.study_process.timing", authority=MONTHLY)
+    content = ContextContent(dataset=DatasetContext(study_process={"timing": timing}), temporal=declaration)
     inputs = FrozenInputs(
         DatasetRef(uuid4(), uuid4(), 1, "3" * 64, ("month", "outcome")),
         ContextRef(uuid4(), uuid4(), 1, "test"), content, {},
@@ -84,9 +85,9 @@ def test_temporal_authority_requires_one_reviewed_frozen_declaration():
     assert probe is not None and probe.authority == MONTHLY and probe.source_sha256 == inputs.version.sha256
     for declarations in (
         {"timing": timing.model_copy(update={"status": "proposed"})},
-        {"timing": timing, "duplicate": timing},
+        {"unlinked": timing},
         {"timing": timing.model_copy(update={"conflicts_with": ["dataset.study_process.other"]}),
          "other": DatasetStatement(value="Disputed timing.", source=source, status="reviewed")},
     ):
-        revised = replace(inputs, content=ContextContent(dataset=DatasetContext(study_process=declarations)))
+        revised = replace(inputs, content=ContextContent(dataset=DatasetContext(study_process=declarations), temporal=declaration))
         assert TemporalInspection.from_frozen(revised, bytes) is None

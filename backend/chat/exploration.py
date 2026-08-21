@@ -6,6 +6,7 @@ import json
 import math
 import re
 from collections.abc import Callable
+from itertools import islice
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -15,7 +16,11 @@ from pydantic import BaseModel
 from backend.chat.contracts import Exploration, ExploreAction
 from backend.chat.runtime_ports import ChatArtifactFiles, ChatSandbox
 
-Ask = Callable[[str, type[BaseModel], str, dict[str, object], list[bytes]], BaseModel]
+
+class Ask(Protocol):
+    def __call__[T: BaseModel](
+        self, key: str, schema: type[T], prompt: str, payload: dict[str, object], images: list[bytes], /
+    ) -> T: ...
 
 
 class Remember(Protocol):
@@ -37,8 +42,6 @@ def preview(name: str, raw: bytes) -> tuple[str, list[bytes]]:
             return f"{name}: image pixels supplied for inspection.", [buffer.getvalue()]
     if name.endswith(".csv"):
         reader = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
-        from itertools import islice
-
         return f"{name}: preview only, first 20 rows including header: " + json.dumps(
             list(islice(reader, 20)), ensure_ascii=False
         )[:16000], []
@@ -74,7 +77,7 @@ def validate_record(
         if record.table.endswith(".json"):
             if not json.loads(raw):
                 raise ValueError("The selected table is empty.")
-        elif len(list(csv.reader(io.StringIO(raw.decode("utf-8"))))) < 2:
+        elif sum(1 for _ in csv.reader(io.StringIO(raw.decode("utf-8")))) < 2:
             raise ValueError("The selected CSV needs a header and data.")
     allowed = (
         set(record.facts) | ({"figure"} if record.figure else set()) | ({"table"} if record.table else set())
@@ -137,23 +140,13 @@ def explore(
             "inspections_remaining": 16 - inspections,
             "actions_remaining": ACTION_LIMIT - index,
         }
-        action = ExploreAction.model_validate(
-            ask(f"action:{index}", ExploreAction, str(prompts["explore"]), payload, media).model_dump()
-        )
+        action = ask(f"action:{index}", ExploreAction, str(prompts["explore"]), payload, media)
         media = []
         if action.action == "finish":
             final_attempts += 1
             if final_attempts > 3:
                 raise ValueError("The visualization did not pass its three final validation attempts.")
-            record = Exploration.model_validate(
-                ask(
-                    f"finish:{index}",
-                    Exploration,
-                    str(prompts["finish"]),
-                    payload,
-                    [],
-                ).model_dump()
-            )
+            record = ask(f"finish:{index}", Exploration, str(prompts["finish"]), payload, [])
             try:
                 validate_record(
                     record,
@@ -198,7 +191,7 @@ def explore(
                             "Select a filename from the supplied inputs or a successful step_N output."
                         )
                     else:
-                        text, _ = preview(action.reference, inputs[action.reference])
+                        text, media = preview(action.reference, inputs[action.reference])
                         result = {"text": text, "reference": action.reference}
                     remember(key, result)
             except ValueError as error:
@@ -240,6 +233,8 @@ def explore(
             reference = result["reference"]
             trail.append({"inspection": result["text"]})
             if reference:
-                _, media = preview(reference, inputs[reference])
+                if reference.endswith(".png") and not media:
+                    # Recreate pixels only when replaying a saved inspection.
+                    _, media = preview(reference, inputs[reference])
                 inspected.add(reference)
     raise ValueError("Visualization reached its bounded action limit without a validated result.")

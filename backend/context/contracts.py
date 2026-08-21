@@ -1,5 +1,7 @@
 """The original context vocabulary, keyed for exact revision retrieval."""
 
+import re
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, Literal, get_args
 from uuid import UUID, uuid5
@@ -225,18 +227,80 @@ def brief_source_keys(brief: HistoricalBrief | QuestionSelection) -> set[str]:
     return keys
 
 
+Period = Annotated[str, Field(pattern=r"^\d{4}(-\d{2})?$")]
+
+
+class TemporalAuthority(Contract):
+    time: str
+    frequency: Literal["year", "month"]
+    outcome: str
+    unit: str | None = None
+    common_start: Period | None = None
+    adoption: str | None = None
+    never_code: str | None = None
+
+    @model_validator(mode="after")
+    def distinct_roles(self) -> "TemporalAuthority":
+        columns = [column for column in (self.time, self.outcome, self.unit, self.adoption) if column is not None]
+        if len(columns) != len(set(columns)):
+            raise ValueError("Reviewed temporal columns must have distinct roles.")
+        if self.common_start is None:
+            if self.unit is None or self.adoption is None or not self.never_code:
+                raise ValueError("Staggered timing requires a unit, adoption column and never-treated code.")
+        else:
+            self.period(self.common_start)
+            if self.adoption is not None or self.never_code is not None:
+                raise ValueError("Common and staggered timing require separate declarations.")
+        return self
+
+    def period(self, label: str) -> int:
+        year, separator, month = label.partition("-")
+        if not re.fullmatch(r"[0-9]{4}", year) or int(year) == 0:
+            raise ValueError("Expected a valid reviewed calendar period.")
+        if self.frequency == "year" and not separator:
+            return int(year)
+        if self.frequency == "month" and re.fullmatch(r"0[1-9]|1[0-2]", month):
+            return int(year) * 12 + int(month) - 1
+        raise ValueError("Expected a period in the reviewed calendar format.")
+
+    def label(self, period: int) -> str:
+        if self.frequency == "year":
+            return f"{period:04d}"
+        year, month = divmod(period, 12)
+        return f"{year:04d}-{month + 1:02d}"
+
+
+class ReviewedTiming(Contract):
+    source_key: str = Field(pattern=r"^dataset\.study_process\.[^.]+$", max_length=250)
+    authority: TemporalAuthority
+
+
 class ContextContent(Contract):
+    temporal: ReviewedTiming | None = Field(default=None, exclude_if=lambda value: value is None)
     dataset: DatasetContext = Field(default_factory=DatasetContext)
     columns: dict[str, ColumnContext] = Field(default_factory=dict)
     concepts: dict[str, Concept] = Field(default_factory=dict)
     relationships: dict[str, Relationship] = Field(default_factory=dict)
     analysis_brief: AppliedQuestion | AnalysisBrief | None = Field(default=None, exclude_if=lambda value: value is None)
 
+    def timing_supported(self, names: Sequence[str]) -> bool:
+        if not self.temporal:
+            return False
+        roles = self.temporal.authority
+        key = self.temporal.source_key
+        statement = self.dataset.study_process.get(key.split(".")[-1])
+        return bool(
+            statement and statement.status == "reviewed" and not statement.conflicts_with
+            and not any(key in (item.conflicts_with or []) for _, item in statement_entries(self)
+                        if item.status == "reviewed")
+            and {roles.time, roles.outcome, roles.unit, roles.adoption} <= {None, *names}
+        )
+
     @model_validator(mode="after")
     def references(self) -> "ContextContent":
         entries = statement_entries(self)
-        ids = [key.rsplit(".", 1)[-1] for key, _ in entries]
-        if len(ids) != len(set(ids)) or len(ids) > 2000:
+        ids = {key.rsplit(".", 1)[-1] for key, _ in entries}
+        if len(ids) != len(entries) or len(ids) > 2000:
             raise ValueError("Statement identities must be unique; at most 2,000 statements are allowed.")
         if any(not identity or "." in identity for identity in [*ids, *self.columns]):
             raise ValueError("Identities must be nonempty and cannot contain periods.")
@@ -289,11 +353,15 @@ def statement_entries(content: ContextContent) -> list[tuple[str, Statement]]:
     return result
 
 
-def empty_content(version_id: UUID, names: list[str]) -> ContextContent:
-    columns = {}
-    for position, name in enumerate(names):
-        cid = uuid5(version_id, f"column:{position}").hex
-        columns[cid] = ColumnContext(identity=ColumnIdentity(column_id=cid, position=position, name=name))
+def column_identities(version_id: UUID, names: Sequence[str]) -> list[ColumnIdentity]:
+    return [
+        ColumnIdentity(column_id=uuid5(version_id, f"column:{i}").hex, position=i, name=name)
+        for i, name in enumerate(names)
+    ]
+
+
+def empty_content(version_id: UUID, names: Sequence[str]) -> ContextContent:
+    columns = {c.column_id: ColumnContext(identity=c) for c in column_identities(version_id, names)}
     return ContextContent(columns=columns)
 
 
@@ -347,6 +415,12 @@ class PreparationView(Contract):
     trace_id: UUID
 
 
+class ContextStatus(Contract):
+    current_revision_id: UUID | None
+    source_count: int
+    preparation: PreparationView | None
+
+
 class WorkspaceView(Contract):
     version_id: UUID
     current_revision_id: UUID | None
@@ -395,6 +469,7 @@ class ContextEdit(Contract):
 
 
 class SaveInput(Contract):
+    temporal: ReviewedTiming | Literal["remove"] | None = Field(default=None, exclude_if=lambda value: value is None)
     submission_id: UUID
     expected_revision_id: UUID
     state: RevisionState = "draft"

@@ -2,14 +2,16 @@
 
 from uuid import UUID
 
+from sqlalchemy import Select
 from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.context.application import ContextLibrary, ContextSettings
 from backend.context.delivery import ProcrastinateContextQueue
 from backend.context.persistence import ContextSourceStore
-from backend.context.ports import ChatContext, ContextRevisionReader
+from backend.context.ports import ChatContext
 from backend.context.postgres import PostgresContext
+from backend.context.postgres import question_titles as question_titles
 from backend.context.preparation import ContextPreparationWorker
 from backend.context.provider import PreparedContextModel
 from backend.db import engine
@@ -35,14 +37,6 @@ def chat_context(db: Session) -> ChatContext:
     return context_library(db, files())
 
 
-def context_revision_reader(db: Session) -> ContextRevisionReader:
-    return context_library(db, files())
-
-
-def revision_questions(db: Session, revisions: set[UUID]) -> dict[UUID, str]:
-    return PostgresContext(db).revision_questions(revisions) if revisions else {}
-
-
 def run_context_preparation(operation_id: UUID) -> None:
     with Session(engine()) as db:
         ContextPreparationWorker(PostgresContext(db), PreparedContextModel(settings().langsmith_project)).run(
@@ -50,8 +44,7 @@ def run_context_preparation(operation_id: UUID) -> None:
         )
 
 
-def mark_context_deliveries_failed(job_ids: list[int]) -> None:
-    if job_ids:
-        with Session(engine()) as db:
-            PostgresContext(db).mark_failed_deliveries(job_ids)
-            db.commit()
+def mark_context_deliveries_failed(job_ids: Select[int]) -> None:
+    with Session(engine()) as db:
+        PostgresContext(db).mark_failed_deliveries(job_ids)
+        db.commit()

@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from sqlalchemy import Select, insert, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Bundle, Session
 
 from backend.contracts import DatasetList, DatasetView, VersionView
 from backend.datasets.application import NewDataset, SavedDataset
@@ -45,12 +45,16 @@ class PostgresDatasets:
         if search:
             query = query.where(Dataset.title.icontains(search, autoescape=True))
         rows = self.db.execute(
-            query.order_by(Dataset.created_at.desc(), Dataset.id)
+            query.with_only_columns(
+                Dataset.id, Dataset.title, Dataset.created_at,
+                Bundle("version", *(getattr(DatasetVersion, field) for field in VersionView.model_fields)),
+            )
+            .order_by(Dataset.created_at.desc(), Dataset.id)
             .offset((page - 1) * page_size)
             .limit(page_size + 1)
-        ).all()
+        ).mappings().all()
         return DatasetList(
-            items=[view(dataset, version) for dataset, version in rows[:page_size]],
+            items=[DatasetView.model_validate(row, from_attributes=True) for row in rows[:page_size]],
             has_next=len(rows) > page_size,
             page=page,
             page_size=page_size,

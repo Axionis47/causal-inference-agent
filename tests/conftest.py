@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from dotenv import dotenv_values
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import Select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
@@ -22,44 +22,53 @@ os.environ["DATABASE_URL"] = test_url
 from backend.auth import passwords  # noqa: E402
 from backend.config import settings  # noqa: E402
 from backend.db import engine  # noqa: E402
+from backend.jobs import failed_job_ids  # noqa: E402
 from backend.main import app  # noqa: E402
 from backend.models import User  # noqa: E402
-from backend.storage import LocalFiles, files  # noqa: E402
 
 PASSWORD = "a-password-for-tests-only"
 
 
+@pytest.fixture
+def fail_delivery():
+    def fail(identity: int) -> Select[int]:
+        with engine().begin() as db:
+            task = db.execute(text(
+                "UPDATE procrastinate_jobs SET status = 'failed' WHERE id = :id RETURNING task_name"
+            ), {"id": identity}).scalar_one()
+        return failed_job_ids(task)
+
+    return fail
+
+
 @pytest.fixture(autouse=True)
-def prevent_unmocked_agent_calls(monkeypatch):
+def agent_safeguards(monkeypatch):
     def unexpected(request):
         raise AssertionError("Unit/integration tests must explicitly stub native provider calls; real-model acceptance is opt-in.")
     monkeypatch.setattr("backend.model_access.genai.Client", unexpected)
-
-
-@pytest.fixture(autouse=True)
-def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     settings.cache_clear()
     monkeypatch.setattr(settings(), "experiment_coding_enabled", False)
     monkeypatch.setattr(settings(), "experiment_live_enabled", False)
-    with engine().begin() as db:
-        db.execute(
-            text("TRUNCATE auth_sessions, dataset_versions, datasets, users, procrastinate_jobs CASCADE")
-        )
-    with Session(engine()) as db:
-        db.add_all(
-            [
-                User(email=email, password_hash=passwords.hash(PASSWORD))
-                for email in ["owner@example.com", "other@example.com"]
-            ]
-        )
-        db.commit()
-    app.dependency_overrides[files] = lambda: LocalFiles(tmp_path)
-    yield
-    app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="session")
+def password_hash() -> str:
+    return passwords.hash(PASSWORD)
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
+def isolated(tmp_path: Path, password_hash: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    with Session(engine()) as db, db.begin():
+        db.execute(
+            text("TRUNCATE auth_sessions, dataset_versions, datasets, users, procrastinate_jobs CASCADE")
+        )
+        for email in ("owner@example.com", "other@example.com"):
+            db.add(User(email=email, password_hash=password_hash))
+    monkeypatch.setattr(settings(), "storage_dir", tmp_path)
+
+
+@pytest.fixture
+def client(isolated: None) -> Iterator[TestClient]:
     with TestClient(app, headers={"X-Causal-Client": "web"}) as client:
         yield client
 

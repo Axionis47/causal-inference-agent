@@ -1,17 +1,28 @@
 """Map Context records and locks onto the caller's PostgreSQL session."""
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager
 from typing import cast
 from uuid import UUID, uuid5
 
 from pydantic import JsonValue
-from sqlalchemy import Engine, func, select, text, update
-from sqlalchemy.orm import Session
+from sqlalchemy import Select, Subquery, func, select, text, update
+from sqlalchemy.orm import Session, load_only
 
-from backend.context.contracts import PreparationView, RevisionSummary, SourceView
+from backend.context.contracts import ContextStatus, PreparationView, RevisionSummary, SourceView
 from backend.context.persistence import NewRevision, Pack, Preparation, StoredRevision, StoredSource, now
+from backend.db import try_worker_lock
 from backend.models import ContextPack, ContextPreparation, ContextRevision, RevisionSource, SourceMaterial
+
+_PREPARATION_SUMMARY = load_only(
+    *(getattr(ContextPreparation, field) for field in PreparationView.model_fields), raiseload=True,
+)
+_RECENT = (ContextPreparation.updated_at.desc(), ContextPreparation.id.desc())
+
+
+def question_titles() -> Subquery:
+    """Project the question attached to each frozen revision, without the context pack."""
+    title = ContextRevision.content["analysis_brief"]["question"].astext
+    return select(ContextRevision.id, title.label("title")).subquery()
 
 
 def _stored_source(row: SourceMaterial) -> StoredSource:
@@ -31,6 +42,27 @@ def _stored_revision(row: ContextRevision) -> StoredRevision:
 class PostgresContext:
     def __init__(self, db: Session):
         self.db = db
+
+    def status(self, version_id: UUID) -> ContextStatus:
+        source_count = (
+            select(func.count()).select_from(SourceMaterial)
+            .where(SourceMaterial.version_id == version_id).scalar_subquery()
+        )
+        row = self.db.execute(
+            select(ContextPack.current_revision_id, source_count, ContextPreparation)
+            .select_from(ContextPack)
+            .outerjoin(ContextPreparation, ContextPreparation.pack_id == ContextPack.id)
+            .where(ContextPack.version_id == version_id)
+            .options(_PREPARATION_SUMMARY)
+            .order_by(*_RECENT)
+            .limit(1)
+        ).one_or_none()
+        revision, count, operation = row or (None, 0, None)
+        return ContextStatus(
+            current_revision_id=revision,
+            source_count=count,
+            preparation=PreparationView.model_validate(operation) if operation else None,
+        )
 
     def current_revision_id(self, version_id: UUID) -> UUID | None:
         return self.db.scalar(
@@ -53,13 +85,15 @@ class PostgresContext:
             self.db.flush()
         return Pack(row.id, version_id, row.current_revision_id)
 
-    def source(self, version_id: UUID, source_id: UUID) -> StoredSource | None:
-        row = self.db.scalar(
-            select(SourceMaterial).where(
-                SourceMaterial.id == source_id, SourceMaterial.version_id == version_id
+    def sources(self, version_id: UUID, source_ids: list[UUID]) -> dict[UUID, StoredSource]:
+        return {
+            row.id: _stored_source(row)
+            for row in self.db.scalars(
+                select(SourceMaterial).where(
+                    SourceMaterial.version_id == version_id, SourceMaterial.id.in_(source_ids)
+                )
             )
-        )
-        return _stored_source(row) if row else None
+        }
 
     def workspace_sources(
         self, version_id: UUID, revision_id: UUID | None
@@ -96,16 +130,6 @@ class PostgresContext:
         )
         self.db.flush()
 
-    def revision_questions(self, revisions: set[UUID]) -> dict[UUID, str]:
-        question = ContextRevision.content["analysis_brief"]["question"].astext
-        return {
-            identity: title
-            for identity, title in self.db.execute(
-                select(ContextRevision.id, question).where(ContextRevision.id.in_(revisions))
-            )
-            if title is not None
-        }
-
     def revision(self, version_id: UUID, revision_id: UUID) -> StoredRevision | None:
         row = self.db.scalar(
             select(ContextRevision).where(
@@ -138,6 +162,7 @@ class PostgresContext:
             RevisionSummary.model_validate(row)
             for row in self.db.scalars(
                 select(ContextRevision)
+                .options(load_only(*(getattr(ContextRevision, field) for field in RevisionSummary.model_fields), raiseload=True))
                 .where(ContextRevision.version_id == version_id)
                 .order_by(ContextRevision.number.desc())
             )
@@ -192,7 +217,8 @@ class PostgresContext:
                 select(ContextPreparation)
                 .join(ContextPack)
                 .where(ContextPack.version_id == version_id)
-                .order_by(ContextPreparation.created_at.desc())
+                .options(_PREPARATION_SUMMARY)
+                .order_by(*_RECENT)
                 .limit(20)
             )
         ]
@@ -230,34 +256,22 @@ class PostgresContext:
             )
         )
 
-    def mark_failed_deliveries(self, job_ids: list[int]) -> None:
-        if job_ids:
-            self.db.execute(
-                update(ContextPreparation)
-                .where(
-                    ContextPreparation.job_id.in_(job_ids),
-                    ContextPreparation.status.in_(["queued", "running"]),
-                )
-                .values(
-                    status="failed",
-                    error="The worker delivery failed before reporting its result. Saved context is retained. Retry this preparation.",
-                    updated_at=now(),
-                )
+    def mark_failed_deliveries(self, job_ids: Select[int]) -> None:
+        self.db.execute(
+            update(ContextPreparation)
+            .where(
+                ContextPreparation.job_id.in_(job_ids),
+                ContextPreparation.status.in_(["queued", "running"]),
             )
+            .values(
+                status="failed",
+                error="The worker delivery failed before reporting its result. Saved context is retained. Retry this preparation.",
+                updated_at=now(),
+            )
+        )
 
-    @contextmanager
-    def try_preparation_lock(self, operation_id: UUID) -> Iterator[bool]:
-        # Hold the guard on a separate connection across the worker's commits.
-        engine = self.db.get_bind()
-        assert isinstance(engine, Engine)
-        key = int.from_bytes(operation_id.bytes[:8], "big", signed=True)
-        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as guard:
-            acquired = bool(guard.scalar(text("SELECT pg_try_advisory_lock(:key)"), {"key": key}))
-            try:
-                yield acquired
-            finally:
-                if acquired:
-                    guard.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": key})
+    def try_preparation_lock(self, operation_id: UUID) -> AbstractContextManager[bool]:
+        return try_worker_lock(self.db, operation_id)
 
     def commit(self) -> None:
         self.db.commit()

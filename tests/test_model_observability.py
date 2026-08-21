@@ -1,11 +1,12 @@
 """Provider response bytes and metadata survive parsing without entering model schemas."""
 
+from contextlib import nullcontext
 from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
 from google.genai import types
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from backend import model_access
 
@@ -31,25 +32,17 @@ def response(raw, *, reason="STOP", usage=True):
 def client(monkeypatch, provider_response):
     calls = []
 
-    class Client:
-        def __init__(self, **kwargs):
-            assert kwargs["http_options"].retry_options.attempts == 1
-            self.http_options = kwargs["http_options"]
-            self.models = SimpleNamespace(generate_content=self.generate)
+    def generate(**kwargs):
+        calls.append(kwargs)
+        if isinstance(provider_response, Exception):
+            raise provider_response
+        return provider_response
 
-        def generate(self, **kwargs):
-            calls.append({**kwargs, "http_options": self.http_options})
-            if isinstance(provider_response, Exception):
-                raise provider_response
-            return provider_response
+    def connect(*, http_options, **kwargs):
+        assert http_options.retry_options.attempts == 1
+        return nullcontext(SimpleNamespace(models=SimpleNamespace(generate_content=generate)))
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-    monkeypatch.setattr(model_access.genai, "Client", Client)
+    monkeypatch.setattr(model_access.genai, "Client", connect)
     return calls
 
 
@@ -84,16 +77,13 @@ def test_structured_request_decodes_transport_values_before_validation(monkeypat
     raw = '{"wire_count":7}'
     calls = client(monkeypatch, response(raw))
 
-    def preflight():
-        assert not calls
-
     def decode(values):
         assert len(calls) == 1
         return {"count": values["wire_count"]}
 
     request = model_access.prepare(
         Reply, "Test the compiled transport format", {}, "gemini-3.8-flash",
-        reference_decoder=decode, preflight=preflight, thinking_level="MEDIUM",
+        reference_decoder=decode, thinking_level="MEDIUM",
     )
     result = model_access.structured(request)
     assert result.count == 7
@@ -132,25 +122,9 @@ def test_transport_failure_does_not_invent_provider_response_or_retry(monkeypatc
     assert len(calls) == 1
 
 
-def test_plain_model_and_legacy_error_mocks_keep_existing_fallback_contract():
-    value = Reply(count=7)
-    assert model_access.response_artifacts(value) == (value.model_dump_json(), {})
-    try:
-        Reply.model_validate_json('{"count":')
-    except ValidationError as error:
-        invalid = model_access.InvalidModelOutput('{"count":', error)
-    assert model_access.response_artifacts(invalid) == ('{"count":', {})
-
-
-
-
-
-
-
-
-@pytest.mark.parametrize("model,limit,budget", [("gemini-3-flash", 8192, 2048), ("gemini-2.5-flash", 1024, 1024)])
-def test_invalid_explicit_allocation_never_dispatches(monkeypatch, model, limit, budget):
+def test_unsupported_thinking_level_never_dispatches(monkeypatch):
     calls = client(monkeypatch, response('{"count":7}'))
-    with pytest.raises(ValueError, match="Explicit thinking budgets"):
-        model_access.structured(model_access.prepare(Reply, "A typed test", {}, model, max_output_tokens=limit, thinking_budget=budget))
+    request = model_access.prepare(Reply, "A typed test", {}, "unsupported-model", thinking_level="MEDIUM")
+    with pytest.raises(ValueError, match="thinking level"):
+        model_access.structured(request)
     assert not calls

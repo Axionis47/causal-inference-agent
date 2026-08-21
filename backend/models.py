@@ -258,6 +258,19 @@ class ChatContextSelection(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class ChatQuestion(Base):
+    """One applied task on a conversation's selected evidence, immutable after Apply."""
+    __tablename__ = "chat_questions"
+    __table_args__ = (UniqueConstraint("conversation_id", "revision", name="uq_chat_question_revision"),)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    conversation_id: Mapped[UUID] = mapped_column(ForeignKey("conversations.id"))
+    context_revision_id: Mapped[UUID] = mapped_column(ForeignKey("context_revisions.id"))
+    revision: Mapped[int]
+    selection: Mapped[dict[str, object]] = mapped_column(JSONB)
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class ExperimentRun(Base):
     __tablename__ = "experiment_runs"
     __table_args__ = (
@@ -278,6 +291,7 @@ class ExperimentRun(Base):
     selection_sha256: Mapped[str] = mapped_column(String(64))
     dataset_sha256: Mapped[str] = mapped_column(String(64))
     context_sha256: Mapped[str] = mapped_column(String(64))
+    question_id: Mapped[UUID | None] = mapped_column(ForeignKey("chat_questions.id"))
     question_sha256: Mapped[str] = mapped_column(String(64))
     column_roster_sha256: Mapped[str] = mapped_column(String(64))
     column_count: Mapped[int]

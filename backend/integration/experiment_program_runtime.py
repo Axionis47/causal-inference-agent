@@ -4,7 +4,6 @@ import csv
 import io
 import json
 import math
-import re
 from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
@@ -15,18 +14,15 @@ from pydantic import TypeAdapter, ValidationError
 
 from backend.analysis_run.coding_contracts import VerificationProfile
 from backend.analysis_run.contracts import canonical_bytes, fingerprint
-from backend.analysis_run.policy import (
-    CheckSpec,
-    Name,
-    ScientificPolicy,
-    anchored_parameters,
-    expand_anchored_labels,
-)
+from backend.analysis_run.policy import MONTH_LABEL, Name, ScientificPolicy
+from backend.analysis_run.policy_bindings import anchored_parameters, expand_anchored_labels
 from backend.analysis_run.program_contracts import (
     FixtureCase,
     ProgramInvalid,
     ProgramResult,
     blocks_estimation,
+    calendar_labels,
+    feasibility_checks,
     validate_result,
     validate_source,
 )
@@ -36,19 +32,29 @@ from backend.storage import files
 
 _DRIVER = Path(__file__).resolve().parents[2] / "docker" / "experiment_program.py"
 OUTPUT_NAME = "program-result.json"
-_MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 _FIXTURES = TypeAdapter(dict[Name, list[dict[Name, str | int | float | bool | None]]])
 
 
 @cache
 def verification_profile() -> VerificationProfile:
-    from backend.analysis_run import program_contracts
+    from backend.analysis_run import (
+        coding_author,
+        coding_inputs,
+        coding_instructions,
+        model,
+        policy_bindings,
+        program_contracts,
+    )
 
     adapter = Path(__file__)
     components = (
         adapter,
         adapter.with_name("experiment_program_candidate.py"),
-        adapter.with_name("experiment_program_author.py"),
+        Path(coding_author.__file__),
+        Path(coding_inputs.__file__),
+        Path(coding_instructions.__file__),
+        Path(model.__file__),
+        Path(policy_bindings.__file__),
         Path(program_contracts.__file__),
         _DRIVER,
     )
@@ -62,9 +68,9 @@ def driver_source() -> str:
     return _DRIVER.read_text()
 
 
-def dispatch_digest(program_sha256: str, plan_sha256: str, driver_sha256: str | None = None) -> str:
+def dispatch_digest(program_sha256: str, plan_sha256: str, driver_sha256: str) -> str:
     return fingerprint({
-        "driver_sha256": driver_sha256 or runner.digest(_DRIVER.read_bytes()),
+        "driver_sha256": driver_sha256,
         "program_sha256": program_sha256,
         "plan_sha256": plan_sha256,
         "interface": "policy-steps-1",
@@ -83,28 +89,28 @@ def program_bundle(
     return driver if driver is not None else driver_source(), {"request.json": canonical_bytes(request), "program.py": source.encode()}
 
 
-def _read_result(receipt: dict[str, Any], runtime_sha256: str) -> bytes:
+def _read_result(receipt: dict[str, Any], runtime_sha256: str, *, synthetic: bool) -> object:
     if receipt.get("runtime_hash") != runtime_sha256:
         raise ProgramInvalid("The enforcing runtime differs from the admitted runtime.")
     if receipt.get("ok") is not True:
         raise ProgramInvalid("The isolated program did not complete. Review its step inputs, required outputs, and feasibility handling.")
     try:
         artifact = receipt["files"][OUTPUT_NAME]
-        return files().read(artifact["key"], artifact["sha256"])
+        raw = json.loads(files().read(artifact["key"], artifact["sha256"]))
     except (KeyError, TypeError, OSError) as error:
         raise ProgramInvalid("The program did not return an intact aggregate receipt.") from error
+    if synthetic and isinstance(raw, dict) and isinstance(raw.get("contract_failure"), str):
+        raise ProgramInvalid(raw["contract_failure"][:800], "runtime_import" if raw.get("import_unavailable") is True else "invalid")
+    return raw
 
 
 def read_result(
     receipt: dict[str, Any], runtime_sha256: str, policy: ScientificPolicy, source_rows: int, *, synthetic: bool = False,
 ) -> ProgramResult:
     try:
-        raw = json.loads(_read_result(receipt, runtime_sha256))
-        if synthetic and isinstance(raw, dict) and isinstance(raw.get("contract_failure"), str):
-            raise ProgramInvalid(raw["contract_failure"][:800])
-        output = ProgramResult.model_validate(raw)
-    except ValidationError as error:
-        if synthetic:
+        output = ProgramResult.model_validate(_read_result(receipt, runtime_sha256, synthetic=synthetic))
+    except (ValidationError, json.JSONDecodeError) as error:
+        if synthetic and isinstance(error, ValidationError):
             result_ids = {spec.id for spec in policy.results}
             for issue in error.errors(include_input=False, include_url=False):
                 match issue["loc"]:
@@ -113,8 +119,6 @@ def read_result(
                             f"Result {result_id} must be a list of cells with index and metrics fields. "
                             "A scalar result uses one cell with an empty index."
                         ) from error
-        raise ProgramInvalid("Return only the declared indexed numeric results and check decisions.") from error
-    except json.JSONDecodeError as error:
         raise ProgramInvalid("Return only the declared indexed numeric results and check decisions.") from error
     validate_result(policy, output, source_rows)
     return output
@@ -132,7 +136,7 @@ def _fixture_table(rows: Sequence[Mapping[str, object]], bindings: list[str]) ->
 
 
 def _check_fixture_set(policy: ScientificPolicy, cases: dict[str, BoundTable]) -> dict[str, BoundTable]:
-    required = len(_feasibility_checks(policy))
+    required = len(feasibility_checks(policy))
     if not 2 <= len(cases) <= 4 + required:
         raise ProgramInvalid("Supply two ordinary cases, one case per required feasibility check, and at most two other cases.")
     if any(not 1 <= table.source_rows <= 4096 for table in cases.values()) or sum(
@@ -142,7 +146,7 @@ def _check_fixture_set(policy: ScientificPolicy, cases: dict[str, BoundTable]) -
     previous: dict[str, str] = {}
     for name, table in cases.items():
         if prior := previous.get(table.sha256):
-            raise ProgramInvalid(f"Synthetic cases {prior} and {name} have identical data. Supply distinct tables.")
+            raise ProgramInvalid(f"Synthetic cases {prior} and {name} have identical data. Supply distinct tables.", "fixtures")
         previous[table.sha256] = name
     return cases
 
@@ -167,10 +171,7 @@ def run_fixtures(
     receipt = runner.run(identity, driver, b"", bundle, runtime_sha256)
     bindings = [binding.id for binding in policy.data.bindings]
     try:
-        raw = json.loads(_read_result(receipt, runtime_sha256))
-        if isinstance(raw, dict) and isinstance(raw.get("contract_failure"), str):
-            raise ProgramInvalid(raw["contract_failure"][:800])
-        declared = _FIXTURES.validate_python(raw)
+        declared = _FIXTURES.validate_python(_read_result(receipt, runtime_sha256, synthetic=True))
     except (ValidationError, json.JSONDecodeError) as error:
         raise ProgramInvalid(
             "Return named synthetic tables keyed by lowercase case ID. "
@@ -195,13 +196,6 @@ def _index_metrics(value: ProgramResult) -> dict[tuple[str, tuple[str, ...], str
     }
 
 
-def _feasibility_checks(policy: ScientificPolicy) -> list[CheckSpec]:
-    return [
-        check for check in policy.checks
-        if any(blocks_estimation(check, status) for status in ("failure", "missing", "inconclusive", "adverse"))
-    ]
-
-
 def _close(left: float, right: float) -> bool:
     return math.isclose(left, right, rel_tol=1e-6, abs_tol=1e-9)
 
@@ -217,11 +211,11 @@ def require_expected_suite(policy: ScientificPolicy, expected: dict[str, Program
                 raise ProgramInvalid(
                     f"Synthetic cases include an unresolved residual variance in {case}, result {result_id}. "
                     "Add fixed-seed observation noise outside the fitted design basis while keeping the same "
-                    "effect, eligible population, and scientific check outcomes."
+                    "effect, eligible population, and scientific check outcomes.", "fixtures",
                 )
-    estimable = [_index_metrics(result) for result in expected.values() if result.results]
+    estimable = [_index_metrics(result) for result in expected.values() if len(result.results) == len(policy.results)]
     if not estimable:
-        blocking = {check.id: check for check in _feasibility_checks(policy)}
+        blocking = {check.id: check for check in feasibility_checks(policy)}
         reasons = [
             f"{case_id}: " + ", ".join(
                 f"{identity}={check.status}" for identity, check in receipt.checks.items()
@@ -230,7 +224,7 @@ def require_expected_suite(policy: ScientificPolicy, expected: dict[str, Program
             for case_id, receipt in expected.items()
         ]
         raise ProgramInvalid("The independent suite needs two distinct, estimable aggregate answers. "
-                             "Blocked cases: " + "; ".join(reasons)[:700])
+                             "Blocked cases: " + "; ".join(reasons)[:700], "blocked")
     baseline = estimable[0]
     primary_outputs = {output.id for step in policy.steps if step.purpose == "primary" for output in step.outputs}
     primary_results = {result.id for result in policy.results if result.output_id in primary_outputs}
@@ -241,25 +235,23 @@ def require_expected_suite(policy: ScientificPolicy, expected: dict[str, Program
         key in metrics and not _close(baseline[key], metrics[key])
         for metrics in estimable[1:] for key in targets
     ):
-        raise ProgramInvalid("The independent suite needs two estimable answers with different primary values.")
-    for check in _feasibility_checks(policy):
+        raise ProgramInvalid("The independent suite needs two estimable answers with different primary values.", "unchanged")
+    if any(check.partial_release for check in policy.checks):
+        for identity in primary_results:
+            if not any(
+                key[0] == identity and key in metrics and not _close(baseline[key], metrics[key])
+                for metrics in estimable[1:] for key in targets
+            ):
+                raise ProgramInvalid(f"Vary the independent primary contrast for {identity}.", "unchanged")
+    for check in feasibility_checks(policy):
         if not any(
-            not record.results and record.checks[check.id].status != "missing"
+            (len(record.results) == len(policy.results) - len(check.partial_release.withhold)
+             if check.partial_release else not record.results)
+            and record.checks[check.id].status != "missing"
             and blocks_estimation(check, record.checks[check.id].status)
             for record in expected.values()
         ):
-            raise ProgramInvalid(f"The independent suite did not exercise failure of required feasibility check {check.id}.")
-
-
-def _calendar_labels(policy: ScientificPolicy) -> list[str]:
-    parameters = anchored_parameters(policy)
-    if parameters is None:
-        return []
-    parameter, _roster_period = parameters
-    if parameter.kind not in {"text_list", "month_span"}:
-        return []
-    calendar_labels = [str(label) for label in expand_anchored_labels(parameter)]
-    return calendar_labels if all(_MONTH.fullmatch(label) for label in calendar_labels) else []
+            raise ProgramInvalid(f"Exercise failure of the required feasibility check {check.id}.", "unexercised", check.id)
 
 
 def _calendar_witnesses(
@@ -282,7 +274,7 @@ def _calendar_witnesses(
         anchored_units = set().union(*(units_by_label.get(label, set()) for label in calendar_labels))
         earlier_offsets = {
             anchor_year - int(label[:4]) for label in units_by_label
-            if _MONTH.fullmatch(label) and label[5:] == first_month and int(label[:4]) < anchor_year
+            if MONTH_LABEL.fullmatch(label) and label[5:] == first_month and int(label[:4]) < anchor_year
         }
         earlier_complete = any(
             anchored_units and all(
@@ -364,18 +356,18 @@ def _remove_anchored_cell(
 def require_calendar_anchor_cases(
     policy: ScientificPolicy, tables: dict[str, BoundTable], expected: dict[str, ProgramResult],
 ) -> None:
-    labels = _calendar_labels(policy)
+    labels = calendar_labels(policy)
     if not labels:
         return
     contrast, infeasible = _calendar_witnesses(policy, labels, tables, expected)
     if contrast is None:
         raise ProgramInvalid(
-            "Include an estimable calendar-anchored case alongside a complete earlier window for the same units."
+            "Include an estimable calendar-anchored case alongside a complete earlier window for the same units.", "fixtures",
         )
     if not infeasible:
         raise ProgramInvalid(
             "Include a case that fails anchored coverage despite a complete earlier window for the same units. "
-            "For unit-level coverage, keep every anchored period present overall and omit one unit-period record."
+            "For unit-level coverage, keep every anchored period present overall and omit one unit-period record.", "fixtures",
         )
 
 
@@ -387,7 +379,8 @@ def check_program(expected: ProgramResult, actual: ProgramResult, case_id: str) 
             f"got {actual.checks[key].status}/{actual.checks[key].outcome}"
             for key in changed if key in actual.checks
         )
-        raise ProgramInvalid(f"Independent case {case_id} disagreed on checks {', '.join(changed)}. {detail[:500]}")
+        raise ProgramInvalid(f"Independent case {case_id} disagreed on checks {', '.join(changed)}. {detail[:500]}",
+                             "check_mismatch", changed[0] if changed else None)
     target, observed = _index_metrics(expected), _index_metrics(actual)
     if target.keys() != observed.keys():
         metrics = sorted({f"{result}.{metric}" for result, _index, metric in target})
@@ -403,7 +396,8 @@ def check_program(expected: ProgramResult, actual: ProgramResult, case_id: str) 
         result, metric = mismatches[0]
         others = sorted({name for owner, name in mismatches if owner == result and name != metric})
         detail = f" Other disagreeing measures for this result: {', '.join(others)}." if others else ""
-        raise ProgramInvalid(f"Independent case {case_id} disagreed on {metric} for result {result}.{detail}")
+        raise ProgramInvalid(f"Independent case {case_id} disagreed on {metric} for result {result}.{detail}",
+                             "metric_mismatch", metric)
 
 
 def _reverse_fixture(table: BoundTable) -> BoundTable:
@@ -432,11 +426,11 @@ def oracle_suite(
         try:
             return run_program(uuid5(namespace, case), policy, oracle, table, runtime_sha256, driver=driver, reference=True)
         except ProgramInvalid as error:
-            raise ProgramInvalid(f"Reference case {name}: {error}") from error
+            raise ProgramInvalid(f"Reference case {name}: {error}", error.reason, error.subject) from error
 
     expected = {name: calculate(name, table) for name, table in tables.items()}
-    labels = _calendar_labels(policy)
-    capacity = 4 + len(_feasibility_checks(policy))
+    labels = calendar_labels(policy)
+    capacity = 4 + len(feasibility_checks(policy))
     if labels and len(tables) < capacity:
         contrast, infeasible = _calendar_witnesses(policy, labels, tables, expected)
         if contrast is None and len(tables) + 2 <= capacity:

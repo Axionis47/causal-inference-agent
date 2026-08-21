@@ -2,21 +2,14 @@
 
 from uuid import UUID
 
-from procrastinate import App, SyncPsycopgConnector
 from sqlalchemy.orm import Session
 
+from backend.jobs import defer_job
 from backend.models import ExperimentCoding
-
-# Workers open their shared app asynchronously. Domain transactions own a sync
-# psycopg connection, so use a delivery adapter that never opens an async pool.
-_delivery = App(connector=SyncPsycopgConnector())
 
 
 def _enqueue(db: Session, run_id: UUID, task: str, queue: str, **arguments: str | int) -> int:
-    connection = db.connection().connection.driver_connection
-    return int(_delivery.configure_task(
-        name=task, allow_unknown=True, queue=queue, connection=connection, lock=f"experiment:{run_id}",
-    ).defer(run_id=str(run_id), **arguments))
+    return defer_job(db, task=task, queue=queue, lock=f"experiment:{run_id}", run_id=str(run_id), **arguments)
 
 
 def enqueue_design(db: Session, run_id: UUID) -> int:

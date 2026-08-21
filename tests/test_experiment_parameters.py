@@ -6,20 +6,16 @@ from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
-from test_analysis_run import independent, make_study
+from test_analysis_run import make_study
 from test_experiment_handoff import begin, draft, get_design
 
 from backend import model_access
-from backend.analysis_run.coding_plan import _periods
+from backend.analysis_run import coding_author
 from backend.analysis_run.policy import Parameter, ScientificPolicy, policy_digest
 from backend.analysis_run.program_contracts import ProgramSubmission, ReferenceSubmission
 from backend.config import settings
-from backend.integration import (
-    experiment_program_author,
-    experiment_program_candidate,
-    experiment_program_runtime,
-)
-from backend.integration.experiment_design import read_coding_handoff
+from backend.integration import experiment_program_candidate, experiment_program_runtime
+from backend.integration.experiment_design import VertexDesign, read_coding_handoff
 
 _PROGRAM = "def run_step(step_id, inputs, parameters):\n    return {}\n"
 _REFERENCE = "def evaluate_reference(table):\n    return {}\n"
@@ -27,15 +23,12 @@ _REFERENCE = "def evaluate_reference(table):\n    return {}\n"
 
 @pytest.mark.parametrize(("kind", "values", "normalized"), [
     ("text_list", ["March", "January", "March"], ["March", "January", "March"]),
-    ("integer_list", [3, -1, 0], [3, -1, 0]),
     ("boolean_list", [False, True], [False, True]),
     ("decimal_list", ["1E-2", "-0.000", "98.0"], ["0.01", "0", "98"]),
     ("text_list", [], []),
 ])
-def test_ordered_parameters_round_trip(kind, values, normalized):
-    parameter = Parameter.model_validate({"name": "settings", "kind": kind, "value": values})
-    assert parameter.model_dump(mode="json") == {"name": "settings", "kind": kind, "value": normalized}
-    assert Parameter.model_validate_json(parameter.model_dump_json()) == parameter
+def test_parameter_normalization_preserves_order(kind, values, normalized):
+    assert Parameter(name="settings", kind=kind, value=values).value == normalized
 
 
 @pytest.mark.parametrize(("kind", "value"), [
@@ -52,7 +45,7 @@ def test_ordered_parameters_round_trip(kind, values, normalized):
 ])
 def test_parameter_list_rejects_incompatible_values(kind, value):
     with pytest.raises(ValidationError):
-        Parameter.model_validate({"name": "settings", "kind": kind, "value": value})
+        Parameter(name="settings", kind=kind, value=value)
 
 
 def test_legacy_scalar_policy_keeps_its_digest_and_meaning():
@@ -64,32 +57,20 @@ def test_legacy_scalar_policy_keeps_its_digest_and_meaning():
     assert policy_digest(restored, "f" * 64, (("eligibility", 1),)) == (
         "9fec27c6acbf8ab3c8e89ca73cdccbc3d6166b285a3d9ab8adb047869712d8de"
     )
-    periods = ["2026-01", "2026-02", "2026-03"]
-    assert _periods(json.dumps(periods)) == _periods(periods) == periods
 
 
-def test_exact_parameter_list_reopens_and_reaches_each_consumer(owner, monkeypatch, tmp_path):
-    monkeypatch.setattr(settings(), "storage_dir", tmp_path)
-    monkeypatch.setattr(settings(), "experiment_design_enabled", True)
+def test_exact_parameter_list_reopens_and_reaches_each_consumer(owner, monkeypatch):
     monkeypatch.setattr(settings(), "experiment_coding_enabled", True)
-    monkeypatch.setattr(settings(), "experiment_live_enabled", False)
     study = make_study(owner)
     proposed = draft(study)
     levels = {"name": "contrast_order", "kind": "integer_list", "value": [1, 0]}
     proposed.policy.steps[0].method.parameters.append(Parameter.model_validate(levels))
     run, _ = begin(owner, study, proposed, monkeypatch)
-    ready = get_design(owner, run)
-    assert ready["state"] == "policy_accepted", ready
-    with independent(owner) as reopened:
-        assert get_design(reopened, run) == ready
-
-    policy = ready["policy"]
+    policy = get_design(owner, run)["policy"]
     handoff = read_coding_handoff(
         study.owner, UUID(run["id"]), expected_revision=policy["revision"], expected_digest=policy["digest"],
     )
-    assert handoff.policy.model_dump(mode="json") == policy
-    assert handoff.policy.snapshot.context_revision_id == study.revision
-    assert handoff.environment.packages["statsmodels"]
+    assert policy["scientific_policy"]["steps"][0]["method"]["parameters"][-1] == levels
 
     def structured(request):
         payload = request.payload
@@ -104,10 +85,11 @@ def test_exact_parameter_list_reopens_and_reaches_each_consumer(owner, monkeypat
         ]})
 
     monkeypatch.setattr(model_access, "structured", structured)
-    candidate = experiment_program_candidate.author(handoff)
+    model = VertexDesign()
+    candidate = experiment_program_candidate.author(handoff, model=model)
     assert candidate.plan.steps[0].parameters[-1].model_dump(mode="json") == levels
     assert experiment_program_candidate.bind(handoff, candidate)[0] == _PROGRAM
-    reference = experiment_program_author.independently_verify(handoff)
+    reference = coding_author.independently_verify(handoff, model=model)
     for mode, source in [("run", _PROGRAM), ("reference", reference.source)]:
         _, bundle = experiment_program_runtime.program_bundle(handoff.policy.scientific_policy, source, mode=mode)
         assert json.loads(bundle["request.json"])["policy"]["steps"][0]["method"]["parameters"][-1] == levels

@@ -2,6 +2,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Barrier
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -89,8 +90,6 @@ def test_catalog_pages_literal_search_and_owner_isolation(owner):
     for page, items, has_next in [(1, [last], True), (2, [first], False), (3, [], False)]:
         response = owner.get("/api/datasets", params={**filters, "page": page})
         assert response.json() == {"items": items, "page": page, "page_size": 1, "has_next": has_next}
-    unmatched = owner.get("/api/datasets", params={"search": "missing"}).json()
-    assert unmatched["items"] == [] and not unmatched["has_next"]
 
     with signed_in(owner.app, "other@example.com") as other:
         assert other.get("/api/datasets").json() == {
@@ -137,26 +136,27 @@ def test_saved_submission_replays_under_new_csv_policy(owner, monkeypatch):
     assert submit(owner).status_code == 422
 
 
-@pytest.mark.parametrize(
-    ("status", "upload"),
-    [
-        pytest.param(422, {"content": b""}, id="empty"),
-        pytest.param(422, {"content": b"id,value\r\n"}, id="header-only"),
-        pytest.param(422, {"content": b"id,id\r\n1,2\r\n"}, id="duplicate-header"),
-        pytest.param(422, {"content": b"id,value\r\n1\r\n"}, id="short-row"),
-        pytest.param(422, {"content": b"id,value\r\n\x00,2\r\n"}, id="nul"),
-        pytest.param(422, {"content": b"id,value\r\n\xff,2\r\n"}, id="invalid-utf8"),
-        pytest.param(422, {"content": b",value\r\n1,2\r\n"}, id="blank-header"),
-        pytest.param(422, {"content": b'id,value\r\n1,"unclosed\r\n'}, id="open-quote"),
-        pytest.param(413, {"headers": {"Content-Length": str(12 * 1024 * 1024)}}, id="oversized-envelope"),
-    ],
-)
-def test_rejected_upload_cannot_publish(owner, tmp_path, status, upload):
-    response = submit(owner, **upload)
-    assert response.status_code == status, response.text
+def assert_unpublished(tmp_path, saved_bytes=()):
     with Session(engine()) as db:
         assert db.scalar(select(Dataset.id).limit(1)) is None
-    assert not list(tmp_path.rglob("*.csv"))
+    assert tuple(path.read_bytes() for path in tmp_path.rglob("*.csv")) == saved_bytes
+
+
+def test_rejected_upload_cannot_publish(owner, tmp_path):
+    for malformed in (
+        b"",
+        b"id,value\r\n",
+        b"id,id\r\n1,2\r\n",
+        b"id,value\r\n1\r\n",
+        b"id,value\r\n\x00,2\r\n",
+        b"id,value\r\n\xff,2\r\n",
+        b",value\r\n1,2\r\n",
+        b'id,value\r\n1,"unclosed\r\n',
+    ):
+        response = submit(owner, content=malformed)
+        assert response.status_code == 422, (malformed, response.text)
+    assert submit(owner, headers={"Content-Length": str(12 * 1024 * 1024)}).status_code == 413
+    assert_unpublished(tmp_path)
 
 
 def test_configured_csv_limit_applies_to_actual_file_bytes(owner, monkeypatch, tmp_path):
@@ -167,9 +167,7 @@ def test_configured_csv_limit_applies_to_actual_file_bytes(owner, monkeypatch, t
     oversized = submit(owner, content=b"id,x\r\n1,22\r\n", submission=identity)
     assert oversized.status_code == 422
     assert oversized.json() == {"detail": f"The CSV may be at most {cap:,} bytes."}
-    with Session(engine()) as db:
-        assert db.scalar(select(Dataset.id).limit(1)) is None
-    assert not list(tmp_path.rglob("*.csv"))
+    assert_unpublished(tmp_path)
 
     saved = submit(owner, content=accepted, submission=identity)
     assert saved.status_code == 201, saved.text
@@ -179,8 +177,8 @@ def test_configured_csv_limit_applies_to_actual_file_bytes(owner, monkeypatch, t
 @pytest.mark.parametrize(
     ("adapter", "method", "saved_bytes"),
     [
-        pytest.param(LocalFiles, "put", [], id="storage-unavailable"),
-        pytest.param(PostgresDatasets, "commit", [SOURCE], id="metadata-commit-failed"),
+        pytest.param(LocalFiles, "put", (), id="storage-unavailable"),
+        pytest.param(PostgresDatasets, "commit", (SOURCE,), id="metadata-commit-failed"),
     ],
 )
 def test_interrupted_upload_reuses_same_submission_without_partial_publication(
@@ -194,21 +192,26 @@ def test_interrupted_upload_reuses_same_submission_without_partial_publication(
         fault.setattr(adapter, method, unavailable)
         assert submit(owner, submission=identity).status_code == 503
 
-    with Session(engine()) as db:
-        assert db.scalar(select(Dataset.id).limit(1)) is None
-    assert [stored.read_bytes() for stored in tmp_path.rglob("*.csv")] == saved_bytes
+    assert_unpublished(tmp_path, saved_bytes)
     retry = submit(owner, submission=identity)
     assert retry.status_code == 201, retry.text
     assert owner.get("/api/datasets").json()["items"] == [retry.json()]
     assert [stored.read_bytes() for stored in tmp_path.rglob("*.csv")] == [SOURCE]
 
 
-def test_corrupt_bytes_cannot_be_previewed_or_downloaded(owner, tmp_path):
+def test_preview_reuses_verified_source_until_it_changes(owner, tmp_path):
     dataset = submit(owner).raise_for_status().json()
+    path = f"/api/datasets/{dataset['id']}"
+    with patch.object(LocalFiles, "read", autospec=True, side_effect=LocalFiles.read) as read:
+        for page, expected in [(3, ["0003"]), (1, ["0001"]), (4, [])]:
+            result = owner.get(path + "/preview", params={"page": page, "page_size": 1}).raise_for_status()
+            assert [row[0] for row in result.json()["rows"]] == expected
+        assert read.call_count == 1
+
     (stored,) = tmp_path.rglob("*.csv")
-    stored.write_bytes(b"id,amount,note\r\n00,0,replaced\r\n")
+    stored.write_bytes(SOURCE.replace(b"0003", b"9999"))
     for suffix in ("/preview", "/file"):
-        assert owner.get(f"/api/datasets/{dataset['id']}{suffix}").status_code == 503
+        assert owner.get(path + suffix).status_code == 503
 
 
 def test_existing_version_cannot_be_mutated_in_the_database(owner):

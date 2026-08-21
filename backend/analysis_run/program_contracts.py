@@ -2,7 +2,6 @@
 
 import ast
 import math
-import re
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -10,17 +9,21 @@ from pydantic import Field, StrictBool, StrictInt, StrictStr, model_validator
 
 from backend.analysis_run.contracts import Contract
 from backend.analysis_run.policy import (
+    MONTH_LABEL,
     CheckSpec,
     Name,
+    Parameter,
     ResultMeasure,
     ResultSpec,
     ScientificPolicy,
     SolverCall,
 )
+from backend.analysis_run.policy_bindings import anchored_parameters, expand_anchored_labels
 
 MAX_PROGRAM_CHARS = 36_000
 FiniteNumber = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 CheckStatus = Literal["passed", "adverse", "inconclusive", "missing", "failure"]
+_CHECK_FAILURE_STATUSES: tuple[CheckStatus, ...] = ("failure", "missing", "inconclusive", "adverse")
 PROGRAM_LIBRARIES = frozenset({
     "collections", "decimal", "fractions", "functools", "itertools", "math", "operator", "statistics", "typing",
     "formulaic", "numpy", "pandas", "patsy", "scipy", "sklearn", "statsmodels",
@@ -35,12 +38,25 @@ _FILE_CALLS = frozenset({
 })
 
 
+type ProgramFailure = Literal[
+    "invalid", "runtime_import", "unapproved_import", "fixtures", "blocked", "unchanged",
+    "unexercised", "check_mismatch", "metric_mismatch",
+]
+
+
 class ProgramInvalid(ValueError):
-    pass
+    def __init__(self, detail: str, reason: ProgramFailure = "invalid", subject: str | None = None):
+        super().__init__(detail)
+        self.reason = reason
+        self.subject = subject
 
 
 class ProgramSubmission(Contract):
     source: Annotated[str, Field(min_length=1, max_length=MAX_PROGRAM_CHARS)]
+
+
+class FixtureProgram(ProgramSubmission):
+    """Generate synthetic tables to challenge the independent calculations."""
 
 
 FixtureValue = StrictStr | StrictInt | FiniteNumber | StrictBool | None
@@ -251,30 +267,6 @@ def validate_source(
             "calculation, or revise the Design policy to seal the objective, solution rule and solver recipe."
         )
     if policy is not None:
-        if any(check.requirement == "instrument_first_stage_strength" for check in policy.checks):
-            declared = {binding.id for binding in policy.data.bindings} | {
-                name for step in policy.steps for output in step.outputs for name in output.selectable_columns or ()
-            }
-            for call in ast.walk(tree):
-                if (not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute)
-                        or call.func.attr not in {"f_test", "t_test"}):
-                    continue
-                argument = call.args[0] if call.args else next(
-                    (keyword.value for keyword in call.keywords if keyword.arg == "r_matrix"), None,
-                )
-                if argument is None:
-                    continue
-                guessed = {
-                    name for part in ast.walk(argument)
-                    if isinstance(part, ast.Constant) and isinstance(part.value, str)
-                    for name in re.findall(r"\bx[1-9][0-9]*\b", part.value)
-                } - declared
-                if guessed:
-                    raise ProgramInvalid(
-                        f"First-stage restriction at line {call.lineno} uses a generated regressor name. "
-                        "Test the exact excluded instrument terms using declared DataFrame column names "
-                        "or a restriction vector built from their positions in the assembled design."
-                    )
         if any(check.requirement == "full_rank_design_matrix" for check in policy.checks):
             for api, calls in _qualified_calls(tree).items():
                 if api.startswith("statsmodels.") and api.endswith(".add_constant"):
@@ -326,7 +318,7 @@ def validate_source(
             roots = set()
         if not roots <= allowed:
             rejected = ", ".join(sorted(roots - allowed)) or "relative import"
-            raise ProgramInvalid(f"Remove unapproved imports {rejected}. Use the supplied statistical and computational libraries.")
+            raise ProgramInvalid(f"Remove unapproved imports {rejected}. Use only approved libraries.", "unapproved_import")
         if isinstance(node, ast.ImportFrom) and any(
             item.name.startswith(("_", "read_")) or item.name in _FILE_CALLS for item in node.names
         ):
@@ -407,6 +399,26 @@ def blocks_estimation(check: CheckSpec, status: CheckStatus) -> bool:
     }.get(status) == "data_feasibility_failure"
 
 
+def blocking_statuses(check: CheckSpec) -> list[CheckStatus]:
+    return [status for status in _CHECK_FAILURE_STATUSES if blocks_estimation(check, status)]
+
+
+def feasibility_checks(policy: ScientificPolicy) -> list[CheckSpec]:
+    return [check for check in policy.checks if blocking_statuses(check)]
+
+
+def calendar_labels(policy: ScientificPolicy) -> list[str]:
+    parameters = anchored_parameters(policy)
+    return period_months(parameters[0]) if parameters else []
+
+
+def period_months(periods: Parameter) -> list[str]:
+    if periods.kind not in {"text_list", "month_span"}:
+        return []
+    labels = [str(label) for label in expand_anchored_labels(periods)]
+    return labels if all(MONTH_LABEL.fullmatch(label) for label in labels) else []
+
+
 def validate_result(policy: ScientificPolicy, result: ProgramResult, source_rows: int) -> None:
     """Validate only the aggregate surface that may leave the execution service."""
     if result.source_rows != source_rows:
@@ -431,12 +443,24 @@ def validate_result(policy: ScientificPolicy, result: ProgramResult, source_rows
                 )
         elif observed.outcome is not None:
             raise ProgramInvalid(f"Check {check.id} must leave outcome empty when it cannot verify a declared outcome.")
-    if any(blocks_estimation(check, result.checks[check.id].status) for check in policy.checks):
+    withheld = withheld_results(policy, result.checks)
+    if len(withheld) == len(policy.results):
         if result.results:
             raise ProgramInvalid("A failed required feasibility check must withhold all estimates.")
         return
-    expected_results = {spec.id for spec in policy.results}
+    expected_results = {spec.id for spec in policy.results} - withheld.keys()
     if set(result.results) != expected_results:
         raise ProgramInvalid("The return must contain exactly these result IDs: " + ", ".join(sorted(expected_results)) + ".")
     for spec in policy.results:
-        validate_cells(spec, result.results[spec.id])
+        if spec.id in expected_results:
+            validate_cells(spec, result.results[spec.id])
+
+
+def withheld_results(policy: ScientificPolicy, checks: dict[str, ActualCheck]) -> dict[str, list[str]]:
+    blocked: dict[str, list[str]] = {}
+    for check in policy.checks:
+        if blocks_estimation(check, checks[check.id].status):
+            affected = check.partial_release.withhold if check.partial_release else [r.id for r in policy.results]
+            for identity in affected:
+                blocked.setdefault(identity, []).append(check.id)
+    return blocked

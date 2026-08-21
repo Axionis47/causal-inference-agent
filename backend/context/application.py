@@ -7,8 +7,10 @@ from uuid import UUID, uuid4, uuid5
 
 from backend.context.contracts import (
     ContextContent,
+    ContextStatus,
     PreparationView,
     PrepareInput,
+    QuestionSelection,
     RetrievedContext,
     RevisionView,
     SaveInput,
@@ -16,10 +18,10 @@ from backend.context.contracts import (
     SourceText,
     SourceView,
     WorkspaceView,
-    empty_content,
+    column_identities,
     statement_entries,
 )
-from backend.context.domain import revise_content, validate_evidence
+from backend.context.domain import resolve_question, revise_content, validate_evidence
 from backend.context.extraction import ASSESS, EXTRACT, schema_digest
 from backend.context.persistence import (
     ContextPreparationQueue,
@@ -33,11 +35,9 @@ from backend.context.persistence import (
     now,
 )
 from backend.context.ports import (
-    BoundContextRevision,
     ChatContextProposal,
     ContextConflict,
     ContextNotFound,
-    SavedContextDisplay,
 )
 from backend.context.selection import project_context, related_to
 from backend.datasets.ports import DatasetVersionRef
@@ -79,7 +79,7 @@ class ContextLibrary:
         self.repository, self.sources, self.queue, self.config = repository, sources, queue, config
 
     def _source(self, version: UUID, source_id: UUID) -> StoredSource:
-        source = self.repository.source(version, source_id)
+        source = self.repository.sources(version, [source_id]).get(source_id)
         if source is None:
             raise ContextNotFound("Source not found.")
         return source
@@ -127,7 +127,7 @@ class ContextLibrary:
         checksum = hashlib.sha256(content).hexdigest()
         self.repository.lock_pack(version)
         identity = uuid5(version, f"source:{submission}")
-        existing = self.repository.source(version, identity)
+        existing = self.repository.sources(version, [identity]).get(identity)
         if existing:
             saved = existing.view
             if (saved.title, saved.filename, saved.kind, saved.sha256) != (title, filename, kind, checksum):
@@ -154,31 +154,28 @@ class ContextLibrary:
     def current_revision_id(self, version_id: UUID) -> UUID | None:
         return self.repository.current_revision_id(version_id)
 
-    def require_revision(self, version_id: UUID, revision_id: UUID) -> BoundContextRevision:
+    def require_revision(self, version_id: UUID, revision_id: UUID) -> None:
         record = stored_revision(self.repository, version_id, revision_id)
-        return BoundContextRevision(
-            version_id,
-            revision_id,
-            ContextContent.model_validate(record.content),
-            SavedContextDisplay(
-                revision_id=revision_id, hash=fingerprint(record.content), content=record.content
-            ),
-        )
+        ContextContent.model_validate(record.content)
 
-    def _revision_view(self, revision: StoredRevision) -> RevisionView:
+    def _revision_view(
+        self, revision: StoredRevision, sources: list[StoredSource] | None = None
+    ) -> RevisionView:
+        if sources is None:
+            sources = self.repository.revision_sources(revision.summary.id)
         return RevisionView(
             **revision.summary.model_dump(),
             version_id=revision.version_id,
             schema_version=revision.schema_version,
             content=ContextContent.model_validate(revision.content),
-            sources={
-                str(source.view.id): source.view
-                for source in self.repository.revision_sources(revision.summary.id)
-            },
+            sources={str(source.view.id): source.view for source in sources},
         )
 
     def revision(self, version_id: UUID, revision_id: UUID) -> RevisionView:
         return self._revision_view(stored_revision(self.repository, version_id, revision_id))
+
+    def status(self, version_id: UUID) -> ContextStatus:
+        return self.repository.status(version_id)
 
     def workspace(self, version: DatasetVersionRef) -> WorkspaceView:
         current_revision_id = self.current_revision_id(version.id)
@@ -190,7 +187,7 @@ class ContextLibrary:
             sources=sources,
             revisions=self.repository.revisions(version.id),
             preparations=self.repository.preparations(version.id),
-            columns=[c.identity for c in empty_content(version.id, list(version.columns)).columns.values()],
+            columns=column_identities(version.id, version.columns),
         )
 
     def _validate_evidence(self, content: ContextContent, sources: list[StoredSource]) -> None:
@@ -199,7 +196,7 @@ class ContextLibrary:
         )
 
     def save_revision(self, version: DatasetVersionRef, body: SaveInput) -> RevisionView:
-        return self._revision_view(self._save_revision(version, body, "Applied analysis question."))
+        return self._save_revision(version, body, "Applied analysis question.")
 
     def _save_revision(
         self,
@@ -208,14 +205,14 @@ class ContextLibrary:
         source_text: str,
         *,
         preserve_review_state: bool = False,
-    ) -> StoredRevision:
+    ) -> RevisionView:
         pack = self.repository.lock_pack(version.id)
         digest = fingerprint(body.model_dump(mode="json"))
         existing = self.repository.revision_by_submission(pack.id, body.submission_id)
         if existing:
             if existing.request_hash != digest:
                 raise ContextConflict("This submission already saved different changes.")
-            return existing
+            return self._revision_view(existing)
         check_parent(pack, body.expected_revision_id)
         parent = stored_revision(self.repository, version.id, body.expected_revision_id)
         state = parent.summary.state if preserve_review_state else body.state
@@ -223,23 +220,31 @@ class ContextLibrary:
         previous = ContextContent.model_validate(parent.content)
         content = revise_content(previous, body.analysis_brief, body.edits,
                                  version.owner_id, identity, source_text)
-        if body.leave_remaining_unresolved:
+        if body.leave_remaining_unresolved or state == "reviewed":
             for _, statement in statement_entries(content):
-                if statement.status == "proposed":
-                    statement.status = "unresolved"
-                    statement.review_source = SourceReference(
-                        kind="review",
-                        id=identity,
-                        author_id=version.owner_id,
-                        text="Explicitly left unresolved during review.",
-                    )
-        if state == "reviewed" and any(s.status == "proposed" for _, s in statement_entries(content)):
-            raise ValueError("Review the remaining proposals or explicitly leave them unresolved.")
+                if statement.status != "proposed":
+                    continue
+                if not body.leave_remaining_unresolved:
+                    raise ValueError("Review the remaining proposals or explicitly leave them unresolved.")
+                statement.status = "unresolved"
+                statement.review_source = SourceReference(
+                    kind="review",
+                    id=identity,
+                    author_id=version.owner_id,
+                    text="Explicitly left unresolved during review.",
+                )
+        if body.temporal is not None:
+            content.temporal = None if body.temporal == "remove" else body.temporal
+        if content.temporal and not content.timing_supported(version.columns):
+            raise ValueError("Select a reviewed, undisputed study process and valid timing columns or remove the timing declaration.")
         if state == parent.summary.state and content == previous:
             raise ValueError("There are no context or review-state changes to save.")
+        if body.analysis_brief is None:
+            # A historical brief belongs only to its exact revision.
+            content.analysis_brief = None
         sources = self.repository.revision_sources(parent.summary.id)
         self._validate_evidence(content, sources)
-        return self.repository.append_revision(
+        saved = self.repository.append_revision(
             pack,
             parent,
             NewRevision(
@@ -252,6 +257,7 @@ class ContextLibrary:
                 state,
             ),
         )
+        return self._revision_view(saved, sources)
 
     def validate_proposal(self, version: DatasetVersionRef, proposal: ChatContextProposal) -> None:
         parent = stored_revision(self.repository, version.id, proposal.base_revision_id)
@@ -262,23 +268,29 @@ class ContextLibrary:
         )
         self._validate_evidence(content, self.repository.revision_sources(parent.summary.id))
 
-    def stage_chat_application(self, version: DatasetVersionRef, proposal: ChatContextProposal) -> UUID:
+    def stage_chat_application(
+        self, version: DatasetVersionRef, proposal: ChatContextProposal,
+    ) -> tuple[UUID, QuestionSelection | None]:
+        if not proposal.edits:
+            self.validate_proposal(version, proposal)
+            return proposal.base_revision_id, proposal.brief
         provenance = f"Applied chat proposal {proposal.turn_id}. User message: {proposal.message}"
         changes = [
             edit.model_copy(update={"reason": f"{provenance}\n{edit.reason}"[:10000]})
             for edit in proposal.edits
         ]
-        return self._save_revision(
+        saved = self._save_revision(
             version,
             SaveInput(
                 submission_id=uuid5(proposal.turn_id, "apply-context"),
                 expected_revision_id=proposal.base_revision_id,
                 edits=changes,
-                analysis_brief=proposal.brief,
             ),
             provenance,
             preserve_review_state=True,
-        ).summary.id
+        )
+        question = resolve_question(saved.content, proposal.brief, changes, saved.id) if proposal.brief else None
+        return saved.id, question
 
     def prepare(self, version: DatasetVersionRef, body: PrepareInput) -> PreparationView:
         pack = self.repository.lock_pack(version.id)
@@ -297,7 +309,10 @@ class ContextLibrary:
         )
         if {source.view.id for source in previous}.intersection(body.source_ids):
             raise ValueError("Select new sources; included sources are already preserved in the pack.")
-        sources = [self._source(version.id, sid) for sid in body.source_ids]
+        selected = self.repository.sources(version.id, body.source_ids)
+        if len(selected) != len(body.source_ids):
+            raise ContextNotFound("Source not found.")
+        sources = [selected[sid] for sid in body.source_ids]
         all_sources = [*previous, *sources]
         if (
             len(all_sources) > self.config.max_sources
@@ -335,9 +350,8 @@ class ContextLibrary:
                 "schema_digest": schema_digest(),
             },
         )
-        self.repository.add_preparation(operation)
         operation.job_id = self.queue.enqueue(operation.id)
-        self.repository.update_preparation(operation)
+        self.repository.add_preparation(operation)
         return operation.view()
 
     def _preparation(self, version: UUID, identity: UUID) -> Preparation:
@@ -386,7 +400,7 @@ class ContextLibrary:
                 source_ids.add(sid)
         if not keys:
             source_ids.update(source_map)
-        included.extend(f"sources.{sid}" for sid in sorted(source_ids))
+        included.extend(f"sources.{sid}" for sid in source_ids)
         return RetrievedContext(
             revision_id=revision_id,
             version_id=version_id,

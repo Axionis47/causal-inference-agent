@@ -2,7 +2,6 @@
 
 import csv
 import io
-import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -11,56 +10,16 @@ from math import isfinite
 from statistics import fmean
 from typing import Annotated, Literal
 
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, model_validator
 
 from backend.analysis_run.contracts import Contract
 from backend.analysis_run.ports import FrozenInputs
+from backend.context.contracts import TemporalAuthority
 
-TIMING_PREFIX = "Temporal inspection metadata: "
 PAGE_SIZE = 32
 
 Period = Annotated[str, Field(pattern=r"^\d{4}(-\d{2})?$")]
 Cohort = Annotated[str, Field(pattern=r"^(never|\d{4}(-\d{2})?)$")]
-
-
-class TemporalAuthority(Contract):
-    time: str
-    frequency: Literal["year", "month"]
-    outcome: str
-    unit: str | None = None
-    common_start: Period | None = None
-    adoption: str | None = None
-    never_code: str | None = None
-
-    @model_validator(mode="after")
-    def distinct_roles(self) -> "TemporalAuthority":
-        columns = [column for column in (self.time, self.outcome, self.unit, self.adoption) if column is not None]
-        if len(columns) != len(set(columns)):
-            raise ValueError("Reviewed temporal columns must have distinct roles.")
-        if self.common_start is None:
-            if self.unit is None or self.adoption is None or not self.never_code:
-                raise ValueError("Staggered timing requires a unit, adoption column and never-treated code.")
-        else:
-            self.period(self.common_start)
-            if self.adoption is not None or self.never_code is not None:
-                raise ValueError("Common and staggered timing require separate declarations.")
-        return self
-
-    def period(self, label: str) -> int:
-        year, separator, month = label.partition("-")
-        if not re.fullmatch(r"[0-9]{4}", year) or int(year) == 0:
-            raise ValueError("Expected a valid reviewed calendar period.")
-        if self.frequency == "year" and not separator:
-            return int(year)
-        if self.frequency == "month" and re.fullmatch(r"0[1-9]|1[0-2]", month):
-            return int(year) * 12 + int(month) - 1
-        raise ValueError("Expected a period in the reviewed calendar format.")
-
-    def label(self, period: int) -> str:
-        if self.frequency == "year":
-            return f"{period:04d}"
-        year, month = divmod(period, 12)
-        return f"{year:04d}-{month + 1:02d}"
 
 
 class TemporalRequest(Contract):
@@ -90,32 +49,18 @@ class TemporalInspection:
 
     @classmethod
     def from_frozen(cls, inputs: FrozenInputs, read: Callable[[], bytes]) -> "TemporalInspection | None":
-        statements = [
-            (key, statement) for key, statement in inputs.content.dataset.study_process.items()
-            if statement.status == "reviewed" and statement.value.startswith(TIMING_PREFIX)
-        ]
-        if len(statements) != 1:
+        timing = inputs.content.temporal
+        if timing is None or not inputs.content.timing_supported(inputs.version.column_names):
             return None
-        key, statement = statements[0]
-        if statement.conflicts_with or any(
-            f"dataset.study_process.{key}" in (item.conflicts_with or [])
-            for item in inputs.content.dataset.study_process.values() if item.status == "reviewed"
-        ):
-            return None
-        try:
-            authority = TemporalAuthority.model_validate_json(statement.value.removeprefix(TIMING_PREFIX))
-        except ValidationError:
-            return None
-        if {authority.time, authority.outcome, authority.unit, authority.adoption} - {None, *inputs.version.column_names}:
-            return None
-        return cls(authority, f"dataset.study_process.{key}", inputs.version.sha256, read)
+        return cls(timing.authority, timing.source_key, inputs.version.sha256, read)
 
     def menu(self) -> dict[str, str | None]:
         return {"frequency": self.authority.frequency, "common_start": self.authority.common_start,
                 "kind": "staggered" if self.authority.adoption else "common", "reviewed_record": self.source_key}
 
-    def rows(self) -> Iterator[tuple[int, str, int | None, dict[str, str]]]:
+    def rows(self, by_unit: dict[str, int | None]) -> Iterator[tuple[int, str, int | None, dict[str, str]]]:
         authority = self.authority
+        common = authority.period(authority.common_start) if authority.common_start else None
         rows = csv.DictReader(io.StringIO(self.read().decode("utf-8-sig"), newline=""))
         if not {authority.time, authority.outcome, authority.unit, authority.adoption} <= {None, *(rows.fieldnames or [])}:
             raise ValueError("Frozen CSV does not contain the reviewed temporal bindings.")
@@ -124,12 +69,12 @@ class TemporalInspection:
             unit = row[authority.unit] if authority.unit else ""
             if authority.unit and not unit.strip():
                 raise ValueError("Reviewed unit identifiers must be present.")
+            adoption = common
             if authority.adoption:
                 raw = row[authority.adoption]
                 adoption = None if raw == authority.never_code else authority.period(raw)
-            else:
-                assert authority.common_start is not None
-                adoption = authority.period(authority.common_start)
+            if by_unit.setdefault(unit, adoption) != adoption:
+                raise ValueError("The reviewed adoption column disagrees across a unit's rows.")
             yield period, unit, adoption, row
 
     def run(self, request: TemporalRequest) -> dict[str, object]:
@@ -148,9 +93,7 @@ class TemporalInspection:
         observations: dict[int, set[str]] = defaultdict(set)
         adoption: dict[str, int | None] = {}
         duplicates = 0
-        for period, unit, start, _ in self.rows():
-            if adoption.setdefault(unit, start) != start:
-                raise ValueError("The reviewed adoption column disagrees across a unit's rows.")
+        for period, unit, _, _ in self.rows(adoption):
             duplicates += unit in observations[period]
             observations[period].add(unit)
         periods = sorted(observations)
@@ -195,18 +138,15 @@ class TemporalInspection:
         cohorts = {None if group == "never" else authority.period(group) for group in request.cohorts}
         if end >= focal or any(group is not None and end >= group for group in cohorts):
             raise ValueError("Outcome window must end before focal adoption and before every requested cohort's adoption.")
-        observed: set[int | None] = set()
+        cohorts.add(focal)
         all_adoption: dict[str, int | None] = {}
         seen: set[tuple[str, int]] = set()
         values: dict[tuple[int, int | None], list[float]] = defaultdict(list)
         missing: Counter[tuple[int, int | None]] = Counter()
-        for period, unit, adoption, row in self.rows():
-            if all_adoption.setdefault(unit, adoption) != adoption:
-                raise ValueError("The reviewed adoption column disagrees across a unit's rows.")
-            observed.add(adoption)
+        for period, unit, adoption, row in self.rows(all_adoption):
             if not start <= period <= end or (adoption is not None and period >= adoption):
                 continue
-            if authority.adoption and adoption != focal and adoption not in cohorts:
+            if adoption not in cohorts:
                 continue
             if (unit, period) in seen:
                 raise ValueError("Duplicate unit-period rows make the requested history ambiguous.")
@@ -223,7 +163,7 @@ class TemporalInspection:
                 missing[cell] += 1
             else:
                 values[cell].append(value)
-        if not {focal, *cohorts} <= observed:
+        if not cohorts.issubset(all_adoption.values()):
             raise ValueError("Select only observed focal and comparison cohorts from the reviewed timeline.")
         return {
             "start": request.start, "end": request.end, "focal_adoption": authority.label(focal),
@@ -231,6 +171,6 @@ class TemporalInspection:
                 {"period": authority.label(period), "cohort": self.cohort_label(group),
                  "count": len(values[period, group]), "missing": missing[period, group],
                  "mean": fmean(values[period, group]) if values[period, group] else None}
-                for period in range(start, end + 1) for group in sorted({focal, *cohorts}, key=self.cohort_label)
+                for period in range(start, end + 1) for group in sorted(cohorts, key=self.cohort_label)
             ],
         }

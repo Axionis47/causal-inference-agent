@@ -1,11 +1,13 @@
 """Own launch authorization, the immutable binding, and the Run journal."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from secrets import token_hex
 from uuid import UUID, uuid4
 
 from backend.analysis_run.contracts import (
     CAPABILITY_SCOPE,
+    LIVE_SCOPE,
     POLICY_CONTRACT,
     SELECTION_CONTRACT,
     EvidenceQuery,
@@ -13,12 +15,12 @@ from backend.analysis_run.contracts import (
     RunBinding,
     RunEvent,
     RunList,
-    RunSummary,
     SelectionPreview,
     StartInput,
 )
 from backend.analysis_run.evidence import evidence_bytes
 from backend.analysis_run.ports import FrozenInputs, LaunchConflict, RunNotFound, RunRecord, RunTransaction
+from backend.handoffs import ConversationScope
 
 RUN_PAGE_SIZE = 30
 
@@ -27,18 +29,34 @@ class AnalysisRuns:
     def __init__(self, scope: str = CAPABILITY_SCOPE) -> None:
         self.scope = scope
 
+    def _selection(
+        self, transaction: RunTransaction, owner: UUID, conversation: ConversationScope,
+    ) -> tuple[FrozenInputs, str] | None:
+        if conversation.context_revision_id is None:
+            return None
+        inputs = transaction.frozen(owner, conversation.version_id, conversation.context_revision_id)
+        inputs = replace(inputs, task=conversation.question)
+        if not inputs.question.strip():
+            return None
+        return inputs, inputs.selection_sha256(owner, conversation.id, self.scope)
+
     def list_runs(self, transaction: RunTransaction, owner: UUID, conversation_id: UUID, offset: int) -> RunList:
         conversation = transaction.conversation(owner, conversation_id)
-        selection = transaction.applied(owner, conversation)
+        applied = self._selection(transaction, owner, conversation)
         preview = None
-        if selection is not None and selection.question.strip():
+        if applied is not None:
+            selection, selection_sha256 = applied
             preview = SelectionPreview(
+                question_id=selection.task.id if selection.task else None,
+                question_revision=selection.task.revision if selection.task else None,
                 question=selection.question,
                 dataset_id=selection.version.dataset_id,
                 version_id=selection.version.id,
                 dataset_version_number=selection.version.number,
+                context_revision_id=selection.revision.id,
                 context_revision_number=selection.revision.number,
-                fingerprint=selection.selection_sha256(owner, conversation.id, self.scope),
+                live_execution=self.scope == LIVE_SCOPE,
+                fingerprint=selection_sha256,
             )
         runs = transaction.recent(owner, conversation.id, offset, RUN_PAGE_SIZE + 1)
         return RunList(
@@ -47,26 +65,18 @@ class AnalysisRuns:
             next_offset=offset + RUN_PAGE_SIZE if len(runs) > RUN_PAGE_SIZE else None,
         )
 
-    def _replay(self, transaction: RunTransaction, owner: UUID, body: StartInput) -> RunRecord | None:
-        run = transaction.submission(owner, body.conversation_id, body.submission_id)
-        if run is not None and run.selection_sha256 != body.expected_selection_fingerprint:
-            raise LaunchConflict("This submission was already used for a different selection.")
-        return run
-
     def start(self, transaction: RunTransaction, owner: UUID, body: StartInput) -> RunBinding:
-        transaction.conversation(owner, body.conversation_id)
-        run = self._replay(transaction, owner, body)
-        if run is not None:
-            return self._binding(run, self.frozen_inputs(transaction, owner, run))
-        # Apply and first Start serialize on the same Conversation row.
+        # Serialize with Apply and competing Starts before checking for a replay.
         conversation = transaction.conversation(owner, body.conversation_id, lock=True)
-        run = self._replay(transaction, owner, body)
+        run = transaction.submission(owner, conversation.id, body.submission_id)
         if run is not None:
+            if run.selection_sha256 != body.expected_selection_fingerprint:
+                raise LaunchConflict("This submission was already used for a different selection.")
             return self._binding(run, self.frozen_inputs(transaction, owner, run))
-        selection = transaction.applied(owner, conversation)
-        if selection is None or not selection.question.strip():
+        applied = self._selection(transaction, owner, conversation)
+        if applied is None:
             raise LaunchConflict("Apply a Context Pack with a finalized Question before starting Analysis.")
-        selection_sha256 = selection.selection_sha256(owner, conversation.id, self.scope)
+        selection, selection_sha256 = applied
         if selection_sha256 != body.expected_selection_fingerprint:
             raise LaunchConflict("The applied selection changed. Review it before starting Analysis.")
         run = RunRecord(
@@ -79,6 +89,7 @@ class AnalysisRuns:
             selection_sha256=selection_sha256,
             dataset_sha256=selection.version.sha256,
             context_sha256=selection.context_sha256,
+            question_id=selection.task.id if selection.task else None,
             question_sha256=selection.question_sha256,
             column_roster_sha256=selection.column_roster_sha256,
             column_count=len(selection.column_roster),
@@ -113,6 +124,15 @@ class AnalysisRuns:
 
     def frozen_inputs(self, transaction: RunTransaction, owner: UUID, run: RunRecord) -> FrozenInputs:
         selection = transaction.frozen(owner, run.version_id, run.context_revision_id)
+        if run.question_id:
+            task = transaction.question(run.conversation_id, run.question_id)
+            if not task or task.context_revision_id != run.context_revision_id:
+                raise OSError("The frozen question is unavailable.")
+            selection = replace(selection, task=task)
+        if run.selection_contract == SELECTION_CONTRACT and selection.selection_sha256(
+            owner, run.conversation_id, run.capability_scope,
+        ) != run.selection_sha256:
+            raise OSError("The saved launch no longer matches its exact inputs.")
         if (
             selection.version.sha256 != run.dataset_sha256
             or selection.context_sha256 != run.context_sha256
@@ -125,7 +145,9 @@ class AnalysisRuns:
 
     def _binding(self, run: RunRecord, selection: FrozenInputs) -> RunBinding:
         return RunBinding(
-            **RunSummary.model_validate(run).model_dump(),
+            id=run.id,
+            context_revision_id=run.context_revision_id,
+            created_at=run.created_at,
             owner_id=run.owner_id,
             conversation_id=run.conversation_id,
             version_id=run.version_id,
@@ -136,6 +158,8 @@ class AnalysisRuns:
             context_revision_number=selection.revision.number,
             context_sha256=run.context_sha256,
             question=selection.question,
+            question_id=run.question_id,
+            question_revision=selection.task.revision if selection.task else None,
             question_sha256=run.question_sha256,
             column_count=run.column_count,
             column_roster_sha256=run.column_roster_sha256,

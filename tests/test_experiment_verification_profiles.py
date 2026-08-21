@@ -3,19 +3,24 @@
 import math
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from pydantic import TypeAdapter
 
+from backend.analysis_run.coding_author import independently_verify
 from backend.analysis_run.contracts import DESIGN_SCOPE
 from backend.analysis_run.design_contracts import CodingHandoff, PolicyRecord, PolicySnapshot
+from backend.analysis_run.model import AnalysisResponseLimit
 from backend.analysis_run.policy import InferenceSpec, Parameter, ScientificPolicy
 from backend.analysis_run.program_contracts import (
     PROGRAM_LIBRARIES,
     FixtureCase,
+    FixtureProgram,
     ProgramInvalid,
     ProgramResult,
+    ProgramSubmission,
     ReferenceSubmission,
     ResultCell,
     validate_cells,
@@ -23,12 +28,11 @@ from backend.analysis_run.program_contracts import (
 from backend.config import settings
 from backend.execution import runner
 from backend.integration import (
-    experiment_program_author,
     experiment_program_candidate,
     experiment_program_runtime,
 )
-from backend.integration.experiment_coding_runtime import CandidateChanged
 from backend.integration.experiment_design import fixed_environment
+from backend.integration.experiment_program_candidate import CandidateChanged
 from backend.models import now
 
 _ANCHORED = ("2026-01", "2026-02", "2026-03")
@@ -233,53 +237,77 @@ def test_aggregate_must_report_exact_sealed_confidence_level():
     cells = [ResultCell(metrics={"lower": 1, "upper": 7, "confidence_level": 0.95})]
     validate_cells(result, cells)
     cells[0].metrics["confidence_level"] = 0.90
-    with pytest.raises(ProgramInvalid, match="sealed inference confidence level"):
+    with pytest.raises(ProgramInvalid):
         validate_cells(result, cells)
 
 
-def test_older_driver_remains_readable_but_cannot_receive_current_verification(monkeypatch, tmp_path):
+def _model(implementation=_IMPLEMENTATION):
+    def ask(schema, instruction, payload, **options):
+        if schema is ProgramSubmission:
+            return schema(source=implementation)
+        assert schema is ReferenceSubmission
+        return schema(source=_REFERENCE, cases=_cases())
+
+    return SimpleNamespace(ask=ask)
+
+
+def test_truncated_fixture_retries_once_with_the_same_independent_reference():
+    calls = []
+
+    def ask(schema, instruction, payload, *, max_output_tokens):
+        calls.append((schema, max_output_tokens))
+        if schema is ReferenceSubmission:
+            return schema(source=_REFERENCE)
+        assert payload["reference_source"] == _REFERENCE
+        if "last_rejection" not in payload:
+            raise AnalysisResponseLimit("Incomplete program.")
+        return schema(source="def make_cases():\n    return {}")
+
+    response = independently_verify(_handoff(_policy()), model=SimpleNamespace(ask=ask))
+    assert response.source.startswith(_REFERENCE)
+    assert calls == [(ReferenceSubmission, 24_576), (FixtureProgram, 24_576), (FixtureProgram, 32_768)]
+
+
+def test_changed_driver_prevents_verification(monkeypatch, tmp_path):
     monkeypatch.setattr(settings(), "storage_dir", tmp_path)
     handoff = _handoff(_policy())
     previous = experiment_program_runtime.driver_source() + "\n# Previous driver version.\n"
-    monkeypatch.setattr(experiment_program_author, "implement", lambda *_args, **_kwargs: _IMPLEMENTATION)
     with monkeypatch.context() as prior_release:
         prior_release.setattr(experiment_program_runtime, "driver_source", lambda: previous)
-        candidate = experiment_program_candidate.author(handoff)
-    assert experiment_program_candidate.bind(handoff, candidate)[1] == previous
-    with pytest.raises(CandidateChanged, match="saved execution driver differs"):
-        experiment_program_candidate.verify(handoff, candidate)
+        candidate = experiment_program_candidate.author(handoff, model=_model())
+    with pytest.raises(CandidateChanged):
+        experiment_program_candidate.verify(handoff, candidate, model=_model())
 
 
 def test_reference_cannot_qualify_by_varying_only_reported_uncertainty():
-    with pytest.raises(ProgramInvalid, match="different primary values"):
+    with pytest.raises(ProgramInvalid) as failure:
         experiment_program_runtime.require_expected_suite(
             _policy(), {"ordinary": _result(4), "changed_error": _result(4, 2)},
         )
+    assert failure.value.reason == "unchanged"
 
 
 def test_reference_repairs_receive_earlier_failures_as_well_as_the_latest(monkeypatch, tmp_path):
     monkeypatch.setattr(settings(), "storage_dir", tmp_path)
-    unavailable = "The program raised ModuleNotFoundError for statsmodels.missing."
-    wrong_checks = "The failure fixture passed its required check."
-    errors = iter([unavailable, wrong_checks])
+    errors = iter([ProgramInvalid("A", "runtime_import"), ProgramInvalid("B")])
     findings = []
 
-    def write_reference(_handoff, finding, _previous, *, library_roots):
-        findings.append((finding, library_roots))
+    def write_reference(schema, instruction, payload, **options):
+        assert schema is ReferenceSubmission
+        findings.append((payload.get("reference_finding"), frozenset(payload["approved_import_roots"])))
         return ReferenceSubmission(source=_REFERENCE, cases=_cases())
 
     def run_suite(*_args, **_kwargs):
         if failure := next(errors, None):
-            raise ProgramInvalid(failure)
+            raise failure
         return {}, {}
 
-    monkeypatch.setattr(experiment_program_author, "independently_verify", write_reference)
     monkeypatch.setattr(experiment_program_runtime, "oracle_suite", run_suite)
-    experiment_program_candidate._qualified_reference(_handoff(_policy()), uuid4(), _PIN, "driver")
+    experiment_program_candidate._qualified_reference(
+        _handoff(_policy()), uuid4(), _PIN, "driver", model=SimpleNamespace(ask=write_reference),
+    )
     primitives = PROGRAM_LIBRARIES - {"formulaic", "patsy", "sklearn", "statsmodels"}
-    assert findings == [
-        (None, PROGRAM_LIBRARIES), (unavailable, primitives), (f"{wrong_checks}\n{unavailable}", primitives),
-    ]
+    assert findings == [(None, PROGRAM_LIBRARIES), ("A", primitives), ("B\nA", primitives)]
 
 
 def test_verification_profile_requires_historical_distractor():
@@ -290,24 +318,27 @@ def test_verification_profile_requires_historical_distractor():
         "source_rows": 23, "results": {},
         "checks": {"complete_window": {"status": "failure"}, "unique_rows": {"status": "missing"}},
     })
-    with pytest.raises(ProgramInvalid, match="estimable calendar-anchored case"):
+    with pytest.raises(ProgramInvalid) as failure:
         experiment_program_runtime.require_calendar_anchor_cases(
             policy, tables, {"contrast": _result(-4), "missing_worker_month": no_estimate,
                              "overlapping_record": no_estimate},
         )
+    assert failure.value.reason == "fixtures"
 
 
-@pytest.mark.skipif(not _QUEUE, reason="Requires an enforcing test sandbox.")
-def test_private_rollout_suite_discriminates_scientifically_wrong_candidates(monkeypatch, tmp_path):
+@pytest.fixture
+def sandbox(monkeypatch, tmp_path):
+    if not _QUEUE:
+        pytest.skip("Requires an enforcing test sandbox.")
     monkeypatch.setattr(settings(), "storage_dir", tmp_path)
     monkeypatch.setattr(settings(), "sandbox_queue", Path(_QUEUE))
+
+
+def test_private_rollout_suite_discriminates_scientifically_wrong_candidates(sandbox):
     handoff = _handoff(_policy())
     cases = _cases()
-    reference = ReferenceSubmission(source=_REFERENCE, cases=cases)
-    monkeypatch.setattr(experiment_program_author, "independently_verify", lambda *_, **__: reference)
-    monkeypatch.setattr(experiment_program_author, "implement", lambda *_, **__: _IMPLEMENTATION)
-    candidate = experiment_program_candidate.author(handoff)
-    receipt = experiment_program_candidate.verify(handoff, candidate)
+    candidate = experiment_program_candidate.author(handoff, model=_model())
+    receipt = experiment_program_candidate.verify(handoff, candidate, model=_model())
     assert receipt.profile == experiment_program_runtime.verification_profile()
     assert receipt.candidate_id == candidate.id
     assert receipt.dispatch_sha256 == candidate.dispatch_sha256
@@ -328,27 +359,24 @@ def test_private_rollout_suite_discriminates_scientifically_wrong_candidates(mon
     assert not expected["overlapping_record"].results
     assert expected["overlapping_record"].checks["unique_rows"].status == "adverse"
 
-    for source, finding in [
+    for source, reason, subject in [
         (
             _IMPLEMENTATION.replace("pivot[periods[-1]] - pivot[periods[-2]]", "pivot[periods[-2]] - pivot[periods[-3]]"),
-            "disagreed on estimate",
+            "metric_mismatch", "estimate",
         ),
         (
             _IMPLEMENTATION.replace('if rows.duplicated(["worker", "month"]).any():', "if False:"),
-            "disagreed on checks unique_rows",
+            "check_mismatch", "unique_rows",
         ),
-        (_IMPLEMENTATION.replace("float(result.pvalue)", "0.05"), "disagreed on p_value"),
+        (_IMPLEMENTATION.replace("float(result.pvalue)", "0.05"), "metric_mismatch", "p_value"),
     ]:
-        monkeypatch.setattr(experiment_program_author, "implement", lambda *_, implementation=source, **__: implementation)
-        wrong = experiment_program_candidate.author(handoff)
-        with pytest.raises(ProgramInvalid, match=finding):
-            experiment_program_candidate.verify(handoff, wrong)
+        wrong = experiment_program_candidate.author(handoff, model=_model(source))
+        with pytest.raises(ProgramInvalid) as failure:
+            experiment_program_candidate.verify(handoff, wrong, model=_model(source))
+        assert (failure.value.reason, failure.value.subject) == (reason, subject)
 
 
-@pytest.mark.skipif(not _QUEUE, reason="Requires an enforcing test sandbox.")
-def test_fixed_roster_gate_withholds_estimates_for_a_wholly_missing_worker(monkeypatch, tmp_path):
-    monkeypatch.setattr(settings(), "storage_dir", tmp_path)
-    monkeypatch.setattr(settings(), "sandbox_queue", Path(_QUEUE))
+def test_fixed_roster_gate_withholds_estimates_for_a_wholly_missing_worker(sandbox):
     policy = _policy()
     policy.data.anchored_window.roster_period_parameter = "roster_period"
     policy.steps[0].method.parameters.append(Parameter(name="roster_period", kind="text", value=_HISTORY[0]))
@@ -367,10 +395,7 @@ def test_fixed_roster_gate_withholds_estimates_for_a_wholly_missing_worker(monke
         assert outcome.checks["unique_rows"].status == "missing"
 
 
-@pytest.mark.skipif(not _QUEUE, reason="Requires an enforcing test sandbox.")
-def test_compact_generator_builds_distinct_complete_panels(monkeypatch, tmp_path):
-    monkeypatch.setattr(settings(), "storage_dir", tmp_path)
-    monkeypatch.setattr(settings(), "sandbox_queue", Path(_QUEUE))
+def test_compact_generator_builds_distinct_complete_panels(sandbox):
     reference = ReferenceSubmission(source="""
 def make_cases():
     return {

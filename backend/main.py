@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from backend.analysis_run.ports import EvidenceInvalid, LaunchConflict, RunNotFound
 from backend.auth import router as auth_router
 from backend.chat.ports import ChatConflict, ChatNotFound
 from backend.config import settings
@@ -19,15 +20,7 @@ from backend.integration.http import routers
 app = FastAPI(
     title="Causal Workspace",
     version="0.1.0",
-    responses={
-        401: {"model": Error},
-        403: {"model": Error},
-        404: {"model": Error},
-        409: {"model": Error},
-        413: {"model": Error},
-        422: {"model": Error},
-        503: {"model": Error},
-    },
+    responses={code: {"model": Error} for code in (401, 403, 404, 409, 413, 422, 503)},
 )
 
 
@@ -78,22 +71,25 @@ async def unavailable(request: Request, error: Exception) -> JSONResponse:
     )
 
 
+@app.exception_handler(RunNotFound)
 @app.exception_handler(ChatNotFound)
 @app.exception_handler(ContextNotFound)
 @app.exception_handler(DatasetNotFound)
-async def not_found(request: Request, error: DatasetNotFound | ContextNotFound | ChatNotFound) -> JSONResponse:
+async def not_found(request: Request, error: Exception) -> JSONResponse:
     return JSONResponse({"detail": str(error)}, status_code=404)
 
 
+@app.exception_handler(LaunchConflict)
 @app.exception_handler(ChatConflict)
 @app.exception_handler(ContextConflict)
 @app.exception_handler(SubmissionConflict)
-async def conflict(request: Request, error: SubmissionConflict | ContextConflict | ChatConflict) -> JSONResponse:
+async def conflict(request: Request, error: Exception) -> JSONResponse:
     return JSONResponse({"detail": str(error)}, status_code=409)
 
 
+@app.exception_handler(EvidenceInvalid)
 @app.exception_handler(ValueError)
-async def invalid_value(request: Request, error: ValueError) -> JSONResponse:
+async def invalid_value(request: Request, error: ValueError | EvidenceInvalid) -> JSONResponse:
     return JSONResponse({"detail": str(error)}, status_code=422)
 
 

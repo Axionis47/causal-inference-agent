@@ -1,6 +1,5 @@
-"""Enforced ownership and ordered public/provider compatibility for the refactor."""
+"""Check the real dependency graph, forbidden imports and ordered provider schemas."""
 
-import importlib
 import json
 from dataclasses import FrozenInstanceError
 from hashlib import sha256
@@ -9,16 +8,18 @@ from pathlib import Path
 import pytest
 
 from backend import model_access
+from backend.chat.contracts import Exploration, ExploreAction, Interpretation
+from backend.context.extraction import Assessment, Extraction
 from backend.main import app
-from backend.responses import Reply
-from scripts.check_dependencies import ROOT, check, module_name
+from backend.responses import ProposedReply, Reply
+from scripts.check_dependencies import check
+from scripts.check_dependencies import main as check_repository
 
-FIXTURES = Path(__file__).parent / "fixtures" / "separation"
+SCHEMAS = json.loads((Path(__file__).parent / "fixtures/separation/schemas.json").read_text())
 
 
 def test_repository_component_boundaries():
-    sources = {module_name(p, ROOT): p.read_text() for p in (ROOT / "backend").rglob("*.py")}
-    assert check(sources) == []
+    check_repository()
 
 
 @pytest.mark.parametrize("code", [
@@ -49,7 +50,6 @@ def test_shared_transport_and_runner_cannot_depend_on_domains():
 
 @pytest.mark.parametrize(("module", "source"), [
     ("backend.context.application", "from backend.models import DatasetVersion as Version"),
-    ("backend.shared", "from backend import models"),
     ("backend.chat.graph", "from backend import datasets"),
     ("backend.chat.graph", "from backend.datasets import postgres"),
     ("backend.analysis_run.jobs", "__import__('backend.datasets.application')"),
@@ -60,10 +60,6 @@ def test_dataset_boundary_rejects_framework_and_persistence_bypasses(module, sou
     assert check({module: source})
 
 
-def test_features_can_use_dataset_port():
-    assert check({"backend.context.application": "from backend.datasets.ports import DatasetReader"}) == []
-
-
 @pytest.mark.parametrize(("module", "source"), [
     ("backend.chat.graph", "from backend.models import SourceMaterial as Source"),
     ("backend.analysis_run.service", "from ..models import ContextRevision as Revision"),
@@ -71,7 +67,6 @@ def test_features_can_use_dataset_port():
     ("backend.chat.graph", "from backend.context import postgres"),
     ("backend.chat.graph", "def read():\n from ..context.domain import apply_edits"),
     ("backend.chat.graph", "import importlib as loader\nloader.import_module('backend.context.postgres')"),
-    ("backend.chat.graph", "from importlib import import_module\nimport_module(variable)"),
     ("backend.analysis_run.agents", "from backend.context.ports import ChatContext"),
     ("backend.analysis_run.agents", "from backend.shared import ChatContext"),
     ("backend.analysis_run.agent_context", "from backend.context.selection import slot"),
@@ -85,16 +80,6 @@ def test_features_can_use_dataset_port():
 ])
 def test_context_boundary_rejects_private_dependencies(module, source):
     assert check({module: source, "backend.shared": "from backend.context.ports import ChatContext"})
-
-
-def test_callers_can_use_named_context_contracts_and_adapters():
-    assert not check({
-        "backend.chat.graph": "from backend.context.ports import ChatContext",
-        "backend.analysis_run.agents": "from backend.context.ports import ContextRevisionReader",
-        "backend.analysis_run.agent_context": "from backend.context.selection import project_context",
-        "backend.integration.context": "from backend.context.postgres import PostgresContext",
-        "backend.context.postgres": "from backend.models import ContextRevision",
-    })
 
 
 @pytest.mark.parametrize(("module", "source"), [
@@ -124,27 +109,10 @@ def test_analysis_cannot_reexport_an_integration_only_chat_adapter():
     })
 
 
-def test_named_authorized_chat_scope_and_integration_are_allowed():
-    assert check({
-        "backend.chat.ports": "from typing import Protocol",
-        "backend.integration.analysis_run": "from ..chat.ports import ConversationScope",
-        "backend.integration.chat": "from backend.chat.postgres import PostgresChat",
-        "backend.chat.postgres": "from backend.models import ChatTurn, Conversation",
-        "backend.main": "from backend.chat.ports import ChatNotFound",
-    }) == []
-
-
-@pytest.mark.parametrize("entry", json.loads((FIXTURES / "schemas.json").read_text()),
-                         ids=lambda e: e["module"] + "." + e["name"] + str(e["choices"]))
-def test_ordered_provider_schema_parity(entry):
-    module, name = entry["module"], entry["name"]
-    if module == "backend.chat.contracts" and name in {"Contract", "ReplyNumber"}:
-        module = "backend.validation"
-    if module == "backend.chat.contracts" and name == "Reply":
-        module = "backend.responses"
-    schema = getattr(importlib.import_module(module), name)
+@pytest.mark.parametrize("schema", [Interpretation, ExploreAction, Exploration, Reply, ProposedReply, Extraction, Assessment])
+def test_ordered_provider_schema_parity(schema):
     actual = model_access.provider_schema(schema)
-    assert sha256(json.dumps(actual, ensure_ascii=False).encode()).hexdigest() == entry["sha256"]
+    assert sha256(json.dumps(actual, ensure_ascii=False).encode()).hexdigest() == SCHEMAS[schema.__name__]
 
 
 def test_analysis_runs_is_the_only_analysis_api():

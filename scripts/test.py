@@ -16,7 +16,6 @@ target = os.environ.get("TEST_DATABASE_URL") or make_url(root_url).set(
 if make_url(target).database != "causal_test":
     raise SystemExit("Refusing to run destructive fixtures outside causal_test.")
 env = {**os.environ, "DATABASE_URL": target, "TEST_DATABASE_URL": target}
-subprocess.run([sys.executable, "scripts/check_dependencies.py"], check=True)
 subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], env=env, check=True)
 subprocess.run([sys.executable, "-m", "backend.worker", "schema"], env=env, check=True)
 subprocess.run([sys.executable, "-m", "pytest", "-q"], env=env, check=True)

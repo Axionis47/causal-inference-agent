@@ -5,7 +5,8 @@ from uuid import UUID
 
 from pydantic import Field
 
-from backend.analysis_run.contracts import Contract, Fingerprint, UtcTime
+from backend.analysis_run.contracts import Contract, Fingerprint, UtcTime, fingerprint
+from backend.analysis_run.design_contracts import PolicyRecord
 from backend.analysis_run.policy import (
     MAX_BOUND_COLUMNS,
     CheckSpec,
@@ -16,11 +17,6 @@ from backend.analysis_run.policy import (
     StepInput,
     StepOutput,
 )
-
-Operation = Literal[
-    "select_eligible", "check_unique_complete_keys", "cluster_fisher",
-    "pivot_periods", "calculate_changes", "fit_ols",
-]
 
 
 class CodingStep(Contract):
@@ -33,7 +29,7 @@ class CodingStep(Contract):
 
 
 class CodingPlan(Contract):
-    schema_version: Literal[1, 2]
+    schema_version: Literal[2]
     bindings: Annotated[list[DataBinding], Field(min_length=1, max_length=MAX_BOUND_COLUMNS)]
     steps: Annotated[list[CodingStep], Field(min_length=1, max_length=32)]
     checks: Annotated[list[CheckSpec], Field(max_length=24)]
@@ -47,8 +43,8 @@ class CodingCandidate(Contract):
     dispatch_sha256: Fingerprint
     requirements_sha256: Fingerprint
     plan: CodingPlan
-    program_sha256: Fingerprint | None = None
-    driver_sha256: Fingerprint | None = None
+    program_sha256: Fingerprint
+    driver_sha256: Fingerprint
     attempt: Annotated[int, Field(ge=1)] = 1
 
 
@@ -73,9 +69,20 @@ class VerificationReceipt(Contract):
     fixture_sha256: Fingerprint
     frozen_inputs_sha256: Fingerprint
     verifier_sha256: Fingerprint
-    profile: VerificationProfile | None = Field(default=None, exclude_if=lambda value: value is None)
+    profile: VerificationProfile
     checks: list[VerificationCheck]
     verified_at: UtcTime
+
+    def verifies(self, candidate: CodingCandidate, policy: PolicyRecord) -> bool:
+        return (
+            self.candidate_id == candidate.id
+            and self.policy_digest == candidate.policy_digest == policy.digest
+            and self.plan_sha256 == candidate.plan_sha256
+            and self.dispatch_sha256 == candidate.dispatch_sha256
+            and self.requirements_sha256 == candidate.requirements_sha256
+            and self.frozen_inputs_sha256 == fingerprint(policy.snapshot.model_dump(mode="json"))
+            and bool(self.checks) and all(check.passed for check in self.checks)
+        )
 
 
 class CodingBlocker(Contract):
@@ -93,12 +100,3 @@ class CodingView(Contract):
     candidate: CodingCandidate | None
     receipt: VerificationReceipt | None
     blocker: CodingBlocker | None
-
-
-class ProposedOperation(Contract):
-    step_id: Name
-    operation: Operation
-
-
-class CodingProposal(Contract):
-    operations: Annotated[list[ProposedOperation], Field(min_length=1, max_length=32)]

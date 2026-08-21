@@ -3,14 +3,18 @@
 import hashlib
 import os
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from backend.config import settings
 
 
+@dataclass(frozen=True)
 class LocalFiles:
+    root: Path
+
     def __init__(self, root: Path) -> None:
-        self.root = root.resolve()
+        object.__setattr__(self, "root", root.resolve())
 
     def path(self, key: str) -> Path:
         path = (self.root / key).resolve()
@@ -40,6 +44,10 @@ class LocalFiles:
         if hashlib.sha256(content).hexdigest() != checksum:
             raise OSError("Stored source checksum mismatch.")
         return content
+
+    def revision(self, key: str) -> tuple[int, ...]:
+        info = self.path(key).stat()
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def files() -> LocalFiles:
