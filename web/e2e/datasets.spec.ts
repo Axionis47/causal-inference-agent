@@ -1,215 +1,152 @@
-import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { randomInt, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { login } from "./login";
+import { controls, download, seedDataset } from "./support";
 
-function csvFile(name: string, buffer: Buffer) {
-  return { name, mimeType: "text/csv", buffer };
-}
+test.beforeEach(({ page }) => login(page));
 
-test.beforeEach(async ({ page }) => {
-  await page.goto("/login");
-  await page
-    .getByLabel("Email address", { exact: true })
-    .fill(process.env.BOOTSTRAP_EMAIL!);
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill(process.env.BOOTSTRAP_PASSWORD!);
-  await page.getByRole("button", { name: "Log in", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Dataset library." }),
-  ).toBeVisible();
-});
-
-test("uploads, pages through, and reopens the exact CSV source", async ({
-  page,
-}) => {
-  const title = `Dataset upload ${randomUUID()}`;
-  const original = Buffer.from(
-    '\ufeffid,description\r\n001,"Café\r\nsecond line"\r\n002,\r\n' +
-      Array.from(
-        { length: 24 },
-        (_, index) =>
-          `${String(index + 3).padStart(3, "0")},reading ${index + 3}\r\n`,
-      ).join(""),
+test("uploads, pages through, and reopens the exact CSV source", async ({ page }) => {
+  const title = `Reading notes ${randomInt(10000, 100000)}`;
+  const csv = Array.from(
+    { length: 24 },
+    (_, i) => `${String(i + 3).padStart(3, "0")},reading ${i + 3}\r\n`,
   );
-  const upload = page.getByRole("button", {
-    name: "Upload CSV",
-    exact: true,
-  });
-  await expect(upload).toHaveCount(1);
+  const original = Buffer.from(
+    '\ufeffid,description\r\n001,"Café\r\nsecond line"\r\n002,\r\n' + csv.join(""),
+  );
+  const { button, link, dialog } = controls(page);
+  const upload = button("Upload CSV");
+  const modal = dialog("Add a dataset");
+  const name = modal.getByLabel("Dataset title");
+  const file = modal.getByLabel("CSV file");
+  const save = button("Save dataset");
+
   await upload.click();
-  const dialog = page.getByRole("dialog", { name: "Add a dataset" });
-  await expect(dialog.getByLabel("Dataset title")).toBeFocused();
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await expect(name).toBeFocused();
+  await button("Cancel").click();
+  await expect(modal).toBeHidden();
   await expect(upload).toBeFocused();
 
   await upload.click();
-  await dialog.getByLabel("Dataset title").fill(title);
-  const file = dialog.getByLabel("CSV file");
-  const save = dialog.getByRole("button", {
-    name: "Save dataset",
-    exact: true,
+  await file.setInputFiles({
+    name: `field_readings_${randomUUID()}.csv`,
+    mimeType: "text/csv",
+    buffer: Buffer.from('id,description\r\n001,"unterminated\r\n'),
   });
-  const malformed = Buffer.from('id,description\r\n001,"unterminated\r\n');
-  await file.setInputFiles(csvFile("broken.csv", malformed));
+  await expect(name).toHaveValue("Field readings");
+  await name.fill(title);
   await save.click();
-  await expect(dialog.getByRole("alert")).toContainText(
-    "Unable to read this file as a UTF-8 CSV.",
-  );
-  await file.setInputFiles(csvFile("original.csv", original));
+  await expect(modal.getByRole("alert")).toContainText("Unable to read this file as a UTF-8 CSV.");
+  await file.setInputFiles({ name: "corrected.csv", mimeType: "text/csv", buffer: original });
+  await expect(name).toHaveValue(title);
   const reads: string[] = [];
   page.on("request", (request) => {
     if (request.method() === "GET") reads.push(new URL(request.url()).pathname);
   });
   await save.click();
 
-  const main = page.getByRole("main");
-  await expect(main.getByRole("heading", { name: title })).toBeVisible();
+  const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+  const preview = page.getByRole("table", { name: "Original CSV values" });
+  const cell = (name: string) => preview.getByRole("cell", { name, exact: true });
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(breadcrumb.getByText(title, { exact: true })).toBeVisible();
   const savedPath = new URL(page.url()).pathname;
-  const preview = main.getByRole("table", { name: "Original CSV values" });
-  const firstId = preview.getByRole("cell", { name: "001", exact: true });
-  const lastId = preview.getByRole("cell", { name: "026", exact: true });
-  await expect(preview.getByRole("columnheader")).toHaveText([
-    "#",
-    "id",
-    "description",
-  ]);
-  await expect(firstId).toBeVisible();
+  await expect(preview.getByRole("columnheader")).toHaveText(["#", "id", "description"]);
+  await expect(cell("001")).toBeVisible();
   expect(reads).not.toContain("/api/datasets");
   expect(reads).not.toContain(`/api${savedPath}`);
-  await expect(
-    preview.getByRole("cell", { name: "Café second line", exact: true }),
-  ).toBeVisible();
+  await expect(cell("Café second line")).toBeVisible();
   await expect(preview.getByText("∅", { exact: true })).toBeVisible();
-  const refresh = page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      new URL(response.url()).pathname === "/api/datasets" &&
-      response.ok(),
-  );
-  await page
-    .getByRole("banner")
-    .getByRole("link", { name: "Dataset library", exact: true })
-    .click();
-  await refresh;
-  await main
-    .getByRole("table", { name: "Saved datasets" })
-    .getByRole("link", { name: `${title} original.csv`, exact: true })
-    .click();
-  await expect(page).toHaveURL((url) => url.pathname === savedPath);
 
-  const next = main.getByRole("button", { name: "Next preview page" });
+  await controls(breadcrumb).link("Dataset library").click();
+  await link(title).click();
+  await expect(page).toHaveURL((url) => url.pathname === savedPath);
+  const next = button("Next preview page");
   await next.click();
   await expect(page).toHaveURL((url) => url.searchParams.get("page") === "2");
-  await expect(lastId).toBeVisible();
+  await expect(cell("026")).toBeVisible();
   await expect(next).toBeDisabled();
   await page.reload();
-  await expect(lastId).toBeVisible();
-  await main.getByRole("button", { name: "Previous preview page" }).click();
-  await expect(firstId).toBeVisible();
+  await expect(cell("026")).toBeVisible();
+  await button("Previous preview page").click();
+  await expect(cell("001")).toBeVisible();
+  expect(await download(page, link("Download original"), "corrected.csv")).toEqual(original);
 
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    main.getByRole("link", { name: "Download original", exact: true }).click(),
-  ]);
-  expect(download.suggestedFilename()).toBe("original.csv");
-  expect(await readFile(await download.path())).toEqual(original);
-
-  const tabs = page.getByRole("navigation", { name: "Dataset workspace" });
-  const chat = tabs.getByRole("link", { name: "Chat", exact: true });
-  await chat.click();
-  await page
-    .getByLabel("Conversation title")
-    .fill("Dataset review conversation");
-  await page
-    .getByRole("button", { name: "Create conversation", exact: true })
-    .click();
-  const conversation = page.getByRole("region", {
-    name: "Conversation",
-    exact: true,
-  });
+  const tab = controls(page.getByRole("navigation", { name: "Dataset workspace" })).link;
+  await tab("Chat").click();
+  await page.getByLabel("Conversation title").fill("Dataset review conversation");
+  await button("Create conversation").click();
+  const conversation = page.getByRole("region", { name: "Conversation", exact: true });
   await expect(conversation).toBeVisible();
-  const savedConversation = new URL(page.url()).searchParams.get(
-    "conversation",
-  );
-  expect(savedConversation).toBeTruthy();
-  await tabs.getByRole("link", { name: "Data", exact: true }).click();
-  await expect(firstId).toBeVisible();
-  const releaseConversation = Promise.withResolvers<void>();
-  await page.route(
-    `**/api/conversations/${savedConversation}`,
-    async (route) => {
-      await releaseConversation.promise;
+  await expect(breadcrumb.getByText(title, { exact: true })).toBeVisible();
+  const id = new URL(page.url()).searchParams.get("conversation");
+  expect(id).toBeTruthy();
+  await tab("Data").click();
+  await expect(cell("001")).toBeVisible();
+
+  // A cold load must not let us leave before the saved conversation is known.
+  const endpoint = `**/api/conversations/${id}`;
+  for (const active of ["Data", "Chat"]) {
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(endpoint, async (route) => {
+      await blocked;
       await route.continue();
-    },
-  );
-  const context = tabs.getByRole("link", { name: "Context", exact: true });
-  try {
-    await page.reload();
-    await expect(chat).toBeDisabled();
-    await expect(context).toBeDisabled();
-  } finally {
-    releaseConversation.resolve();
+    });
+    try {
+      await page.reload();
+      for (const name of ["Data", "Context", "Chat", "Analysis"])
+        if (name !== active) await expect(tab(name)).toBeDisabled();
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    await expect(tab("Context")).toHaveAttribute(
+      "href",
+      new RegExp(`[?&]fromConversation=${id}(?:&|$)`),
+    );
+    const target = active === "Data" ? "Chat" : "Analysis";
+    await tab(target).click();
+    await expect(tab(target)).toHaveAttribute("aria-current", "page");
+    await expect(page).toHaveURL((url) => url.searchParams.get("conversation") === id);
   }
-  await expect(context).toHaveAttribute(
-    "href",
-    new RegExp(`[?&]fromConversation=${savedConversation}(?:&|$)`),
-  );
-  await chat.click();
-  await expect(page).toHaveURL(
-    (url) => url.searchParams.get("conversation") === savedConversation,
-  );
-  await expect(conversation).toBeVisible();
 });
 
-test("the Dataset library handles search and paging on desktop and mobile", async ({
-  page,
-}) => {
-  const prefix = `Dataset paging ${randomUUID()}`;
-  const oldest = `${prefix}-00`;
-  const newest = `${prefix}-20`;
-  const seed = csvFile("seed.csv", Buffer.from("id,value\r\n1,2\r\n"));
-  for (let index = 0; index < 21; index++) {
-    const title = `${prefix}-${String(index).padStart(2, "0")}`;
-    const response = await page.request.post("/api/datasets", {
-      headers: { "X-Causal-Client": "web" },
-      multipart: { title, submission_id: randomUUID(), file: seed },
-    });
-    expect(response.status()).toBe(201);
+test("the Dataset library handles search and paging on desktop and mobile", async ({ page }) => {
+  const prefix = `Sample series ${randomInt(10000, 100000)}`;
+  const oldest = `${prefix} · 01`;
+  const newest = `${prefix} · 21`;
+  for (let index = 1; index <= 21; index++) {
+    const title = `${prefix} · ${String(index).padStart(2, "0")}`;
+    await seedDataset(page, title, "id,value\r\n1,2\r\n");
   }
   await page.reload();
 
-  const library = page.getByRole("main");
-  const libraryLink = page
-    .getByRole("banner")
-    .getByRole("link", { name: "Dataset library", exact: true });
-  const search = library.getByLabel("Search datasets", { exact: true });
-  const oldestLink = library.getByRole("link", { name: `${oldest} seed.csv` });
-  const newestLink = library.getByRole("link", { name: `${newest} seed.csv` });
+  const { button, link } = controls(page.getByRole("main"));
+  const search = page.getByLabel("Search datasets", { exact: true });
   await search.fill(`  ${prefix}  `);
   await search.press("Enter");
-  await expect(newestLink).toBeVisible();
-  await expect(oldestLink).toHaveCount(0);
-  const previous = library.getByRole("button", {
-    name: "Previous dataset page",
-  });
-  const next = library.getByRole("button", { name: "Next dataset page" });
+  await expect(link(newest)).toBeVisible();
+  await expect(link(oldest)).toHaveCount(0);
+  const previous = button("Previous dataset page");
+  const next = button("Next dataset page");
   await expect(previous).toBeDisabled();
   await page.setViewportSize({ width: 390, height: 844 });
   await next.click();
   await expect(page).toHaveURL(
-    (url) =>
-      url.searchParams.get("search") === prefix &&
-      url.searchParams.get("page") === "2",
+    (url) => url.searchParams.get("search") === prefix && url.searchParams.get("page") === "2",
   );
-  await expect(oldestLink).toBeVisible();
+  await expect(link(oldest)).toBeVisible();
   await expect(next).toBeDisabled();
   await previous.click();
-  await expect(newestLink).toBeVisible();
+  await expect(link(newest)).toBeVisible();
   await next.click();
-  await oldestLink.click();
-  await expect(library.getByRole("heading", { name: oldest })).toBeVisible();
-  await libraryLink.click();
+  await link(oldest).click();
+  await expect(page.getByRole("heading", { name: oldest })).toBeVisible();
+  const banner = page.getByRole("banner");
+  await expect(banner.getByText(oldest)).toBeVisible();
+  await controls(banner).link("Dataset library").click();
   await expect(search).toBeVisible();
 });

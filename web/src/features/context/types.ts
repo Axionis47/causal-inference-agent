@@ -1,27 +1,27 @@
 import type { components } from "@/lib/api/schema";
+export const route = "/datasets/$datasetId/context/$versionId";
+export type RevisionLocation = { datasetId: string; versionId: string; revision: string };
 export type Workspace = components["schemas"]["WorkspaceView"];
 type Content = components["schemas"]["ContextContent"];
 type Claim = components["schemas"]["Statement"];
 type DatasetClaim = components["schemas"]["DatasetStatement"];
 export type Concept = components["schemas"]["Concept"];
-export type Relation = components["schemas"]["Relationship"];
+type Relation = components["schemas"]["Relationship"];
 export type Citation = components["schemas"]["Citation"];
 export type Edit = components["schemas"]["ContextEdit"];
 export type Source = components["schemas"]["SourceView"];
 export type Read = components["schemas"]["RetrievedContext"];
 export type Entry = {
+  field: string;
   key: string;
   claim: Claim | DatasetClaim | Concept | Relation;
 };
 export const label = (key: string) =>
   key.replaceAll("_", " ").replace(/^./, (s) => s.toUpperCase());
-export function entries(
-  content: Content,
-  section: string,
-  workspace: Workspace,
-): Entry[] {
+export function entries(content: Content, section: string, workspace: Workspace): Entry[] {
   if (section === "concepts" || section === "relationships") {
     return Object.entries(content[section] ?? {}).map(([id, claim]) => ({
+      field: section,
       key: `${section}.${id}`,
       claim,
     }));
@@ -29,40 +29,15 @@ export function entries(
   const column = section.startsWith("columns.")
     ? content.columns?.[section.split(".")[1] ?? ""]
     : undefined;
-  const target = column ?? content.dataset;
+  const target = section === "dataset" ? content.dataset : column;
   if (!target) return [];
   const fields = column ? workspace.column_fields : workspace.dataset_fields;
   return fields.flatMap((field) => {
-    const records = target[field as keyof typeof target] as
-      Record<string, Claim> | undefined;
+    const records = target[field as keyof typeof target] as Record<string, Claim> | undefined;
     return Object.entries(records ?? {}).map(([id, claim]) => ({
+      field,
       key: `${section}.${field}.${id}`,
       claim,
     }));
   });
 }
-
-export function entrySection(key: string): string {
-  const parts = key.split(".");
-  return parts[0] === "columns" ? parts.slice(0, 2).join(".") : parts[0]!;
-}
-export const columnGroups = [
-  { title: "Meaning", fields: ["definition", "concept", "entity"] },
-  {
-    title: "Values",
-    fields: ["units", "codes", "valid_ranges", "missing_codes"],
-  },
-  {
-    title: "Measurement",
-    fields: [
-      "method",
-      "measurement_source",
-      "determined_by",
-      "collection_time",
-      "reference_period",
-    ],
-  },
-  { title: "Construction", fields: ["construction", "derivation"] },
-  { title: "Missingness", fields: ["missingness"] },
-  { title: "Qualifications", fields: ["qualifications"] },
-] as const;

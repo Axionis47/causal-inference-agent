@@ -6,9 +6,9 @@ import { ArrowRight, LockKeyhole, LoaderCircle } from "lucide-react";
 import { api, queryClient } from "@/lib/api/client";
 import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { InputField } from "@/components/ui/input";
 import { ErrorMessage } from "@/components/feedback";
+import "./login.css";
 
 const schema = z.object({
   email: z.email("Enter a valid email address."),
@@ -16,7 +16,7 @@ const schema = z.object({
 });
 type Values = z.infer<typeof schema>;
 
-export function LoginPage() {
+export default function LoginPage() {
   const navigate = useNavigate();
   const form = useForm<Values>({
     resolver: zodResolver(schema),
@@ -58,59 +58,31 @@ export function LoginPage() {
           <LockKeyhole size={22} className="text-primary" aria-hidden="true" />
           <h1 id="login-heading">Log in to your workspace</h1>
           <p className="subtext">Your datasets, right where you left them.</p>
-          <form
-            onSubmit={form.handleSubmit((body) => login.mutate({ body }))}
-            noValidate
-          >
-            <div className="form-field">
-              <Label htmlFor="email">Email address</Label>
-              <Input
-                id="email"
-                type="email"
-                spellCheck={false}
-                autoComplete="username"
-                placeholder="you@example.com"
-                {...form.register("email")}
-                aria-invalid={!!form.formState.errors.email}
-                aria-describedby={
-                  form.formState.errors.email ? "email-error" : undefined
-                }
-              />
-              {form.formState.errors.email ? (
-                <span id="email-error" className="field-error">
-                  {form.formState.errors.email.message}
-                </span>
-              ) : null}
-            </div>
-            <div className="form-field">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                {...form.register("password")}
-                aria-invalid={!!form.formState.errors.password}
-                aria-describedby={
-                  form.formState.errors.password ? "password-error" : undefined
-                }
-              />
-              {form.formState.errors.password ? (
-                <span id="password-error" className="field-error">
-                  {form.formState.errors.password.message}
-                </span>
-              ) : null}
-            </div>
+          <form onSubmit={form.handleSubmit((body) => login.mutate({ body }))} noValidate>
+            <InputField
+              id="email"
+              label="Email address"
+              type="email"
+              spellCheck={false}
+              autoComplete="username"
+              placeholder="you@example.com"
+              {...form.register("email")}
+              error={form.formState.errors.email?.message}
+            />
+            <InputField
+              id="password"
+              label="Password"
+              type="password"
+              autoComplete="current-password"
+              {...form.register("password")}
+              error={form.formState.errors.password?.message}
+            />
             {login.error ? <ErrorMessage error={login.error} /> : null}
-            <Button
-              type="submit"
-              className="w-full mt-6"
-              size="lg"
-              disabled={login.isPending}
-            >
+            <Button type="submit" className="w-full mt-6" size="lg" disabled={login.isPending}>
               {login.isPending ? (
                 <LoaderCircle className="animate-spin" aria-hidden="true" />
               ) : null}
-              {login.isPending ? "Logging in..." : "Log in"}
+              {login.isPending ? "Logging in…" : "Log in"}
               <ArrowRight size={16} aria-hidden="true" />
             </Button>
           </form>

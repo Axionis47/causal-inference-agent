@@ -11,7 +11,7 @@
     "dev": "vite --host 127.0.0.1 --port 5178 --strictPort",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
-    "lint": "eslint src && npm run check:boundaries",
+    "lint": "eslint src e2e && npm run check:boundaries",
     "format": "prettier --write src",
     "api:types": "openapi-typescript openapi.json -o src/lib/api/schema.d.ts",
     "test:browser": "playwright test",

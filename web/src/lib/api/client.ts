@@ -28,19 +28,43 @@ export const queryClient = new QueryClient({
 });
 export type Dataset = components["schemas"]["DatasetView"];
 
+// The generated request type represents the binary field with a filename.
+export function fileUpload<T extends Record<string, string>>(file: File, fields: T) {
+  return {
+    body: { ...fields, file: file.name },
+    bodySerializer: () => {
+      const data = new FormData();
+      for (const [key, value] of Object.entries(fields)) data.set(key, value);
+      data.set("file", file);
+      return data;
+    },
+  };
+}
+
 export function datasetQuery(datasetId: string) {
   return api.queryOptions("get", "/api/datasets/{dataset_id}", {
     params: { path: { dataset_id: datasetId } },
   });
 }
 
+export function contextQuery(versionId: string) {
+  return api.queryOptions("get", "/api/versions/{version_id}/context", {
+    params: { path: { version_id: versionId } },
+  });
+}
+
+export function invalidateContext(versionId: string) {
+  return queryClient.invalidateQueries({ queryKey: contextQuery(versionId).queryKey, exact: true });
+}
+
+export function conversationQuery(conversationId: string) {
+  return api.queryOptions("get", "/api/conversations/{conversation_id}", {
+    params: { path: { conversation_id: conversationId } },
+  });
+}
+
 export function errorMessage(error: unknown): string {
-  if (
-    error &&
-    typeof error === "object" &&
-    "detail" in error &&
-    typeof error.detail === "string"
-  )
+  if (error && typeof error === "object" && "detail" in error && typeof error.detail === "string")
     return error.detail;
   if (error instanceof Error) return error.message;
   return "The request could not be completed. Please try again.";

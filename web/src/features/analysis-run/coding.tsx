@@ -1,11 +1,10 @@
-import { ErrorMessage } from "@/components/feedback";
-import { Button } from "@/components/ui/button";
+import { RetryError } from "@/components/feedback";
 import { api } from "@/lib/api/client";
-import type { paths } from "@/lib/api/schema";
-import { MethodParameters } from "./parameters";
+import type { components } from "@/lib/api/schema";
+import { IdentityDetails } from "@/components/identity-details";
+import { MethodParameters, StepDetails } from "./details";
 
-const codingEndpoint = "/api/analysis-runs/{run_id}/coding" as const;
-type Coding = paths[typeof codingEndpoint]["get"]["responses"][200]["content"]["application/json"];
+type Coding = components["schemas"]["CodingView"];
 
 const states: Record<Coding["state"], string> = {
   not_enabled: "Synthetic Coding unavailable",
@@ -17,73 +16,18 @@ const states: Record<Coding["state"], string> = {
   blocked: "Coding blocked",
 };
 
-export function codingStatus(view: Coding | undefined) {
-  return view && view.state !== "not_enabled" ? states[view.state] : "Ready for Coding";
-}
-
-export function useRunCoding(runId: string, policyDigest: string | undefined, enabled: boolean) {
-  return api.useQuery(
+export function CodingInspector({ runId, policyDigest }: { runId: string; policyDigest?: string }) {
+  const query = api.useQuery(
     "get",
-    codingEndpoint,
+    "/api/analysis-runs/{run_id}/coding",
     { params: { path: { run_id: runId } } },
-    {
-      enabled: enabled && Boolean(policyDigest),
-      refetchInterval: (query) => {
-        const view = query.state.data;
-        const state = view?.state;
-        const stale = Boolean(view && view.policy_digest !== policyDigest);
-        const pending = state === "queued" || state === "coding" || state === "verifying";
-        return stale || pending ? 1500 : false;
-      },
-    },
+    { enabled: !!policyDigest },
   );
-}
-
-function IdentityDetails({
-  summary,
-  values,
-}: {
-  summary: string;
-  values: [string, string | null | undefined][];
-}) {
-  return (
-    <details className="min-w-0 rounded border p-3 text-sm">
-      <summary className="cursor-pointer font-medium">{summary}</summary>
-      <dl className="mt-2 space-y-2">
-        {values.map(([name, value]) => value ? (
-          <div key={name}>
-            <dt className="text-muted-foreground">{name}</dt>
-            <dd className="break-all text-xs" translate="no">
-              {value}
-            </dd>
-          </div>
-        ) : null)}
-      </dl>
-    </details>
-  );
-}
-
-export function CodingInspector({
-  query,
-  policyDigest,
-}: {
-  query: ReturnType<typeof useRunCoding>;
-  policyDigest: string | undefined;
-}) {
   if (!policyDigest) {
     return <p className="text-sm text-muted-foreground">{states.waiting_for_policy}.</p>;
   }
   if (query.isPending) return <p role="status">Loading Coding…</p>;
-  if (!query.data && query.error) {
-    return (
-      <div className="space-y-2">
-        <ErrorMessage error={query.error} />
-        <Button variant="outline" onClick={() => void query.refetch()}>
-          Retry Loading Coding
-        </Button>
-      </div>
-    );
-  }
+  if (!query.data && query.error) return <RetryError query={query} label="Retry Coding" />;
   const view = query.data;
   if (!view) return null;
   if (view.policy_digest && view.policy_digest !== policyDigest) {
@@ -95,9 +39,7 @@ export function CodingInspector({
       <div role="status" className="space-y-1">
         <h3 className="font-semibold">{states[view.state]}</h3>
         {view.policy_revision !== null ? (
-          <p className="text-xs text-muted-foreground">
-            Policy revision {view.policy_revision}
-          </p>
+          <p className="text-xs text-muted-foreground">Policy revision {view.policy_revision}</p>
         ) : null}
       </div>
       {blocker ? (
@@ -117,25 +59,7 @@ export function CodingInspector({
             <ol className="mt-2 divide-y">
               {candidate.plan.steps.map((step) => (
                 <li key={step.id} className="space-y-1 break-words py-2">
-                  <p className="font-medium">
-                    <code className="break-all" translate="no">{step.id}</code>
-                  </p>
-                  <p className="text-xs text-muted-foreground" translate="no">{step.operation}</p>
-                  {step.inputs.length ? (
-                    <p><span className="text-muted-foreground">Inputs</span>{" "}
-                      {step.inputs.map((input) => input.reference).join(", ")}
-                    </p>
-                  ) : null}
-                  {step.outputs.length ? (
-                    <p><span className="text-muted-foreground">Outputs</span>{" "}
-                      {step.outputs.map((output) => `${output.id} (${output.meaning})`).join(", ")}
-                    </p>
-                  ) : null}
-                  {step.depends_on.length ? (
-                    <p><span className="text-muted-foreground">Depends on</span>{" "}
-                      {step.depends_on.join(", ")}
-                    </p>
-                  ) : null}
+                  <StepDetails step={step} />
                   <MethodParameters parameters={step.parameters} />
                 </li>
               ))}
@@ -180,8 +104,8 @@ export function CodingInspector({
             values={[
               ["Candidate ID", receipt.candidate_id],
               ["Library lock SHA-256", receipt.requirements_sha256],
-              ["Verification profile", receipt.profile?.id],
-              ["Verification gate SHA-256", receipt.profile?.gate_sha256],
+              ["Verification profile", receipt.profile.id],
+              ["Verification gate SHA-256", receipt.profile.gate_sha256],
               ["Runtime SHA-256", receipt.runtime_sha256],
               ["Fixture SHA-256", receipt.fixture_sha256],
               ["Frozen inputs SHA-256", receipt.frozen_inputs_sha256],

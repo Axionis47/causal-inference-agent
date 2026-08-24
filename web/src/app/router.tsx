@@ -1,54 +1,24 @@
-import { lazy, Suspense } from "react";
+import { lazy } from "react";
 import {
   createRootRoute,
   createRoute,
   createRouter,
   redirect,
   retainSearchParams,
-  Outlet,
 } from "@tanstack/react-router";
 import { z } from "zod";
 import { client, queryClient } from "@/lib/api/client";
 import { Shell } from "./shell";
 import { ErrorMessage, Loading } from "@/components/feedback";
-const LoginPage = lazy(() =>
-  import("@/features/auth/login").then((module) => ({
-    default: module.LoginPage,
-  })),
-);
-const DatasetLibrary = lazy(() =>
-  import("@/features/datasets/library").then((module) => ({
-    default: module.DatasetLibrary,
-  })),
-);
-const DatasetDetail = lazy(() =>
-  import("@/features/datasets/detail").then((module) => ({
-    default: module.DatasetDetail,
-  })),
-);
-const ContextWorkspace = lazy(() =>
-  import("@/features/context/workspace").then((module) => ({
-    default: module.ContextWorkspace,
-  })),
-);
-const ChatWorkspace = lazy(() =>
-  import("@/features/chat/workspace").then((module) => ({
-    default: module.ChatWorkspace,
-  })),
-);
 
-const AnalysisRunWorkspace = lazy(() =>
-  import("@/features/analysis-run/workspace").then((module) => ({
-    default: module.AnalysisRunWorkspace,
-  })),
-);
+const LoginPage = lazy(() => import("@/features/auth/login"));
+const DatasetLibrary = lazy(() => import("@/features/datasets/library"));
+const DatasetDetail = lazy(() => import("@/features/datasets/detail"));
+const ContextWorkspace = lazy(() => import("@/features/context/workspace"));
+const ChatWorkspace = lazy(() => import("@/features/chat/workspace"));
+const AnalysisRunWorkspace = lazy(() => import("@/features/analysis-run/workspace"));
 
 const root = createRootRoute({
-  component: () => (
-    <Suspense fallback={<Loading />}>
-      <Outlet />
-    </Suspense>
-  ),
   notFoundComponent: () => (
     <main className="p-10">
       <h1>Page not found</h1>
@@ -94,7 +64,9 @@ const protectedRoute = createRoute({
     });
   },
 });
-const pageSchema = z.coerce.number().int().min(1).max(100_000).catch(1);
+const optionalId = z.uuid().optional().catch(undefined);
+const pageNumber = z.coerce.number().int().min(1).max(100_000);
+const pageSchema = pageNumber.catch(1);
 const library = createRoute({
   getParentRoute: () => protectedRoute,
   path: "/datasets",
@@ -109,71 +81,72 @@ const detail = createRoute({
   path: "/datasets/$datasetId",
   validateSearch: z.object({
     page: pageSchema,
-    fromConversation: z.string().uuid().optional().catch(undefined),
+    fromConversation: optionalId,
   }),
   search: { middlewares: [retainSearchParams(["fromConversation"])] },
   component: () => (
-    <DatasetDetail
-      datasetId={detail.useParams().datasetId}
-      page={detail.useSearch().page}
-    />
+    <DatasetDetail datasetId={detail.useParams().datasetId} page={detail.useSearch().page} />
   ),
 });
 const context = createRoute({
   getParentRoute: () => protectedRoute,
   path: "/datasets/$datasetId/context/$versionId",
   validateSearch: z.object({
-    revision: z.string().uuid().optional().catch(undefined),
-    fromConversation: z.string().uuid().optional().catch(undefined),
+    revision: optionalId,
+    fromConversation: optionalId,
     section: z
       .string()
       .regex(/^(dataset|concepts|relationships|columns\.[a-f0-9]{32})$/)
       .catch("dataset"),
   }),
   search: { middlewares: [retainSearchParams(["fromConversation"])] },
-  component: () => (
-    <ContextWorkspace {...context.useParams()} {...context.useSearch()} />
-  ),
+  component: () => {
+    const params = context.useParams();
+    return <ContextWorkspace key={params.versionId} {...params} {...context.useSearch()} />;
+  },
 });
 const chat = createRoute({
   getParentRoute: () => protectedRoute,
   path: "/datasets/$datasetId/chat/$versionId",
   validateSearch: z.object({
-    conversation: z.string().uuid().optional().catch(undefined),
-    revision: z.string().uuid().optional().catch(undefined),
-    result: z.object({
-      run: z.string().uuid(),
-      id: z.string().uuid(),
-      version: z.number().int().positive(),
-    }).optional().catch(undefined),
+    conversation: optionalId,
+    run: optionalId,
+    revision: optionalId,
+    result: z
+      .object({
+        run: z.string().uuid(),
+        id: z.string().uuid(),
+        version: z.number().int().positive(),
+      })
+      .optional()
+      .catch(undefined),
   }),
-  component: () => (
-    <ChatWorkspace {...chat.useParams()} {...chat.useSearch()} />
-  ),
+  component: () => <ChatWorkspace {...chat.useParams()} {...chat.useSearch()} />,
 });
 const analysisRuns = createRoute({
   getParentRoute: () => protectedRoute,
   path: "/datasets/$datasetId/analysis-runs/$versionId",
   validateSearch: z.object({
-    conversation: z.string().uuid().optional().catch(undefined),
-    run: z.string().uuid().optional().catch(undefined),
-    section: z.enum(["overview", "policy", "coding", "evidence", "events"]).optional().catch(undefined),
-    evidence: z.string().max(250).optional().catch(undefined),
-    policyRevision: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(100_000)
+    conversation: optionalId,
+    run: optionalId,
+    section: z
+      .enum(["overview", "policy", "coding", "evidence", "events"])
       .optional()
       .catch(undefined),
+    evidence: z.string().max(250).optional().catch(undefined),
+    policyRevision: pageNumber.optional().catch(undefined),
   }),
-  component: () => (
-    <AnalysisRunWorkspace
-      key={`${analysisRuns.useParams().versionId}:${analysisRuns.useSearch().conversation ?? ""}`}
-      {...analysisRuns.useParams()}
-      {...analysisRuns.useSearch()}
-    />
-  ),
+  component: () => {
+    const params = analysisRuns.useParams();
+    const search = analysisRuns.useSearch();
+    return (
+      <AnalysisRunWorkspace
+        key={`${params.versionId}:${search.conversation ?? ""}`}
+        {...params}
+        {...search}
+      />
+    );
+  },
 });
 
 export const router = createRouter({

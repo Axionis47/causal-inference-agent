@@ -6,7 +6,7 @@ export function Brand() {
       <span className="brand-mark">
         <Terminal size={19} aria-hidden="true" />
       </span>
-      causal<span className="text-muted-foreground font-normal">/</span>
+      <span className="brand-name">causal</span>
     </div>
   );
 }

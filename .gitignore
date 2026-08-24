@@ -2,6 +2,7 @@
 .venv/
 .runtime/
 .cache/
+.pnpm-store/
 __pycache__/
 .pytest_cache/
 .ruff_cache/

@@ -1037,6 +1037,109 @@
         }
       }
     },
+    "/api/versions/{version_id}/context/status": {
+      "get": {
+        "tags": [
+          "context"
+        ],
+        "summary": "Status",
+        "operationId": "status_api_versions__version_id__context_status_get",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
     "/api/versions/{version_id}/context/sources": {
       "post": {
         "tags": [
@@ -2393,6 +2496,119 @@
         }
       }
     },
+    "/api/conversations/{conversation_id}/questions": {
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Save Question",
+        "operationId": "save_question_api_conversations__conversation_id__questions_post",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveQuestion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
     "/api/conversations/{conversation_id}/turns": {
       "post": {
         "tags": [
@@ -2496,6 +2712,141 @@
           "503": {
             "content": {
               "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/conversations/{conversation_id}/turns/{turn_id}/progress": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Turn Progress",
+        "operationId": "turn_progress_api_conversations__conversation_id__turns__turn_id__progress_get",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "turn_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Turn Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string",
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "$ref": "#/components/schemas/TurnProgress"
+                      }
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "text/event-stream": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3158,6 +3509,131 @@
           "503": {
             "content": {
               "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/analysis-runs/{run_id}/progress": {
+      "get": {
+        "tags": [
+          "analysis-runs"
+        ],
+        "summary": "Progress",
+        "operationId": "progress_api_analysis_runs__run_id__progress_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string",
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "$ref": "#/components/schemas/RunProgress"
+                      }
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "text/event-stream": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4029,6 +4505,17 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Search"
+            }
           }
         ],
         "responses": {
@@ -4859,6 +5346,19 @@
             "title": "Decision Rule",
             "description": "Executable predicate for selecting among the declared outcomes, with the exact statistic, threshold or criterion, boundary rule, and sample scope."
           },
+          "threshold_parameter": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.-]{0,79}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Parameter",
+            "description": "Name of the scalar numeric parameter on this check's step for a categorical pretreatment fit decision."
+          },
           "required": {
             "type": "boolean",
             "title": "Required"
@@ -4889,6 +5389,17 @@
             ],
             "title": "Adverse Outcomes",
             "description": "Exact adverse labels from valid_outcomes. All remaining labels are passing labels."
+          },
+          "partial_release": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PartialRelease"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for a local required data check. List all and only dependent result IDs. Omit to block all."
           },
           "on_failure": {
             "type": "string",
@@ -5068,27 +5579,13 @@
             "$ref": "#/components/schemas/CodingPlan"
           },
           "program_sha256": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
             "title": "Program Sha256"
           },
           "driver_sha256": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
             "title": "Driver Sha256"
           },
           "attempt": {
@@ -5106,7 +5603,9 @@
           "plan_sha256",
           "dispatch_sha256",
           "requirements_sha256",
-          "plan"
+          "plan",
+          "program_sha256",
+          "driver_sha256"
         ],
         "title": "CodingCandidate"
       },
@@ -5114,10 +5613,7 @@
         "properties": {
           "schema_version": {
             "type": "integer",
-            "enum": [
-              1,
-              2
-            ],
+            "const": 2,
             "title": "Schema Version"
           },
           "bindings": {
@@ -5568,6 +6064,16 @@
       },
       "ContextContent": {
         "properties": {
+          "temporal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewedTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "dataset": {
             "$ref": "#/components/schemas/DatasetContext"
           },
@@ -5656,6 +6162,44 @@
         ],
         "title": "ContextEdit"
       },
+      "ContextStatus": {
+        "properties": {
+          "current_revision_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Revision Id"
+          },
+          "source_count": {
+            "type": "integer",
+            "title": "Source Count"
+          },
+          "preparation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreparationView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_revision_id",
+          "source_count",
+          "preparation"
+        ],
+        "title": "ContextStatus"
+      },
       "ConversationDetail": {
         "properties": {
           "id": {
@@ -5688,6 +6232,18 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
           },
           "turns": {
             "items": {
@@ -5928,6 +6484,18 @@
             "maxLength": 2000,
             "minLength": 1,
             "title": "Missingness"
+          },
+          "require_complete_keys": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Complete Keys",
+            "description": "True when every required observation key must be present, beyond uniqueness of observed keys."
           },
           "unbound_columns_rationale": {
             "anyOf": [
@@ -6264,6 +6832,30 @@
       },
       "DesignView": {
         "properties": {
+          "scientific_challenge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScientificChallengeReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/SavedDecision"
+            },
+            "type": "array",
+            "title": "Decisions"
+          },
+          "objections": {
+            "items": {
+              "$ref": "#/components/schemas/ScientificObjection"
+            },
+            "type": "array",
+            "title": "Objections"
+          },
           "state": {
             "type": "string",
             "enum": [
@@ -6274,6 +6866,29 @@
               "disposition"
             ],
             "title": "State"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "coverage",
+                  "skeptic_plan",
+                  "author_plan",
+                  "proposal",
+                  "critique",
+                  "reconsider",
+                  "coding_review",
+                  "seal",
+                  "accepted",
+                  "stopped"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
           },
           "coverage": {
             "$ref": "#/components/schemas/Coverage"
@@ -6287,6 +6902,13 @@
                 "type": "null"
               }
             ]
+          },
+          "coding_reviews": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewReceipt"
+            },
+            "type": "array",
+            "title": "Coding Reviews"
           },
           "disposition": {
             "anyOf": [
@@ -6310,6 +6932,7 @@
         "type": "object",
         "required": [
           "state",
+          "phase",
           "coverage",
           "policy",
           "disposition",
@@ -6850,46 +7473,6 @@
         ],
         "title": "EvidenceRecord"
       },
-      "ExactRatio": {
-        "properties": {
-          "numerator": {
-            "type": "string",
-            "maxLength": 4096,
-            "pattern": "^(?:0|-?[1-9][0-9]*)$",
-            "title": "Numerator"
-          },
-          "denominator": {
-            "type": "string",
-            "maxLength": 4096,
-            "pattern": "^[1-9][0-9]*$",
-            "title": "Denominator"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "numerator",
-          "denominator"
-        ],
-        "title": "ExactRatio"
-      },
-      "ExactStatistic": {
-        "properties": {
-          "effect": {
-            "$ref": "#/components/schemas/ExactRatio"
-          },
-          "p_value": {
-            "$ref": "#/components/schemas/ExactRatio"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "effect",
-          "p_value"
-        ],
-        "title": "ExactStatistic"
-      },
       "ExecutionView": {
         "properties": {
           "state": {
@@ -7102,6 +7685,93 @@
           "is_current"
         ],
         "title": "HistoricalHandoff"
+      },
+      "ImplementationGap": {
+        "properties": {
+          "decision_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.-]{0,79}$"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Decision Ids"
+          },
+          "result_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.-]{0,79}$"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Result Ids"
+          },
+          "effect_target_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.-]{0,79}$"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Effect Target Ids"
+          },
+          "ambiguity": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Ambiguity"
+          },
+          "alternatives": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Alternatives"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision_ids",
+          "result_ids",
+          "ambiguity",
+          "alternatives"
+        ],
+        "title": "ImplementationGap"
+      },
+      "ImplementationReview": {
+        "properties": {
+          "selection_rules": {
+            "items": {
+              "$ref": "#/components/schemas/SelectionRuleReview"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Selection Rules"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Summary"
+          },
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/ImplementationGap"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Gaps"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "summary",
+          "gaps"
+        ],
+        "title": "ImplementationReview"
       },
       "InferenceSpec": {
         "properties": {
@@ -7465,6 +8135,18 @@
             "minLength": 1,
             "title": "Definition"
           },
+          "uses_instruments": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uses Instruments",
+            "description": "Whether this operation fits an instrumental-variable model requiring first-stage diagnostics."
+          },
           "parameters": {
             "items": {
               "$ref": "#/components/schemas/Parameter"
@@ -7647,6 +8329,34 @@
         ],
         "title": "Parameter"
       },
+      "PartialRelease": {
+        "properties": {
+          "withhold": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.-]{0,79}$"
+            },
+            "type": "array",
+            "maxItems": 31,
+            "minItems": 1,
+            "title": "Withhold"
+          },
+          "justification": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Justification",
+            "description": "Why every remaining result is scientifically interpretable on its own."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "withhold",
+          "justification"
+        ],
+        "title": "PartialRelease"
+      },
       "Participant": {
         "properties": {
           "kind": {
@@ -7687,9 +8397,19 @@
         "properties": {
           "schema_version": {
             "type": "integer",
-            "const": 2,
+            "enum": [
+              2,
+              3
+            ],
             "title": "Schema Version",
             "default": 2
+          },
+          "withheld": {
+            "items": {
+              "$ref": "#/components/schemas/WithheldResult"
+            },
+            "type": "array",
+            "title": "Withheld"
           },
           "source_rows": {
             "type": "integer",
@@ -7747,6 +8467,16 @@
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
             "title": "Closure Sha256"
+          },
+          "coding_review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "type": "string",
@@ -8594,45 +9324,6 @@
         ],
         "title": "ResultDimension"
       },
-      "ResultPopulation": {
-        "properties": {
-          "source_rows": {
-            "type": "integer",
-            "minimum": 4.0,
-            "title": "Source Rows"
-          },
-          "eligible_rows": {
-            "type": "integer",
-            "minimum": 4.0,
-            "title": "Eligible Rows"
-          },
-          "excluded_rows": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Excluded Rows"
-          },
-          "cluster_count": {
-            "type": "integer",
-            "const": 4,
-            "title": "Cluster Count"
-          },
-          "assigned_count": {
-            "type": "integer",
-            "const": 2,
-            "title": "Assigned Count"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "source_rows",
-          "eligible_rows",
-          "excluded_rows",
-          "cluster_count",
-          "assigned_count"
-        ],
-        "title": "ResultPopulation"
-      },
       "ResultSpec": {
         "properties": {
           "id": {
@@ -8835,6 +9526,51 @@
         ],
         "title": "RetrievedContext"
       },
+      "ReviewReceipt": {
+        "properties": {
+          "draft_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Draft Sha256"
+          },
+          "requirements_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Requirements Sha256"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ImplementationReview"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "draft_sha256",
+          "requirements_sha256",
+          "review"
+        ],
+        "title": "ReviewReceipt"
+      },
+      "ReviewedTiming": {
+        "properties": {
+          "source_key": {
+            "type": "string",
+            "maxLength": 250,
+            "pattern": "^dataset\\.study_process\\.[^.]+$",
+            "title": "Source Key"
+          },
+          "authority": {
+            "$ref": "#/components/schemas/TemporalAuthority"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_key",
+          "authority"
+        ],
+        "title": "ReviewedTiming"
+      },
       "RevisionSummary": {
         "properties": {
           "id": {
@@ -9008,6 +9744,11 @@
           "title": {
             "type": "string",
             "title": "Title"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
           }
         },
         "additionalProperties": false,
@@ -9018,12 +9759,25 @@
           "kind",
           "sha256",
           "run_id",
-          "title"
+          "title",
+          "published_at"
         ],
         "title": "RunArtifactLocator"
       },
       "RunBinding": {
         "properties": {
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -9044,6 +9798,17 @@
             "const": "evidence_ready",
             "title": "State",
             "default": "evidence_ready"
+          },
+          "question_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Revision"
           },
           "owner_id": {
             "type": "string",
@@ -9244,8 +10009,138 @@
         ],
         "title": "RunList"
       },
+      "RunProgress": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "design": {
+            "type": "string",
+            "enum": [
+              "evidence_only",
+              "queued",
+              "designing",
+              "policy_accepted",
+              "disposition"
+            ],
+            "title": "Design"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "coverage",
+                  "skeptic_plan",
+                  "author_plan",
+                  "proposal",
+                  "critique",
+                  "reconsider",
+                  "coding_review",
+                  "seal",
+                  "accepted",
+                  "stopped"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/Coverage"
+          },
+          "coding": {
+            "type": "string",
+            "enum": [
+              "not_enabled",
+              "waiting_for_policy",
+              "queued",
+              "coding",
+              "verifying",
+              "verified",
+              "blocked"
+            ],
+            "title": "Coding"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt"
+          },
+          "execution": {
+            "$ref": "#/components/schemas/ExecutionView"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "trajectory": {
+            "items": {
+              "$ref": "#/components/schemas/RunTransition"
+            },
+            "type": "array",
+            "title": "Trajectory"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/RunEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "terminal": {
+            "type": "boolean",
+            "title": "Terminal"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "design",
+          "phase",
+          "coverage",
+          "coding",
+          "attempt",
+          "execution",
+          "reason",
+          "trajectory",
+          "events",
+          "terminal"
+        ],
+        "title": "RunProgress"
+      },
       "RunSummary": {
         "properties": {
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -9277,8 +10172,53 @@
         ],
         "title": "RunSummary"
       },
+      "RunTransition": {
+        "properties": {
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "sequence": {
+            "type": "integer",
+            "title": "Sequence"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "summary",
+          "sequence",
+          "stage",
+          "created_at"
+        ],
+        "title": "RunTransition"
+      },
       "SaveInput": {
         "properties": {
+          "temporal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewedTiming"
+              },
+              {
+                "type": "string",
+                "const": "remove"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temporal"
+          },
           "submission_id": {
             "type": "string",
             "format": "uuid",
@@ -9329,6 +10269,225 @@
           "expected_revision_id"
         ],
         "title": "SaveInput"
+      },
+      "SaveQuestion": {
+        "properties": {
+          "submission_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Submission Id"
+          },
+          "expected_context_revision_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Expected Context Revision Id"
+          },
+          "expected_question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Question Id"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Question"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "submission_id",
+          "expected_context_revision_id",
+          "expected_question_id",
+          "question"
+        ],
+        "title": "SaveQuestion"
+      },
+      "SavedDecision": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{0,79}$",
+            "title": "Id"
+          },
+          "statement": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Statement"
+          },
+          "evidence_keys": {
+            "items": {
+              "type": "string",
+              "maxLength": 250,
+              "minLength": 1,
+              "pattern": "^[^\\s*?]+$"
+            },
+            "type": "array",
+            "maxItems": 96,
+            "title": "Evidence Keys"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.-]{0,79}$"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Depends On"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "dependencies": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionRevision"
+            },
+            "type": "array",
+            "title": "Dependencies"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "statement",
+          "revision",
+          "dependencies"
+        ],
+        "title": "SavedDecision"
+      },
+      "ScientificChallengeReceipt": {
+        "properties": {
+          "input_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Input Sha256"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Summary"
+          },
+          "checks": {
+            "$ref": "#/components/schemas/ScientificChecks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "input_sha256",
+          "summary",
+          "checks"
+        ],
+        "title": "ScientificChallengeReceipt"
+      },
+      "ScientificChecks": {
+        "properties": {
+          "scope_resolutions": {
+            "items": {
+              "$ref": "#/components/schemas/ScopeResolution"
+            },
+            "type": "array",
+            "maxItems": 24,
+            "title": "Scope Resolutions"
+          },
+          "identification": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Identification"
+          },
+          "counterfactual": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Counterfactual"
+          },
+          "mean_structure": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Mean Structure"
+          },
+          "inference_support": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Inference Support"
+          },
+          "numerical_contract": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Numerical Contract"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "identification",
+          "counterfactual",
+          "mean_structure",
+          "inference_support",
+          "numerical_contract"
+        ],
+        "title": "ScientificChecks"
+      },
+      "ScientificObjection": {
+        "properties": {
+          "evidence_key": {
+            "type": "string",
+            "maxLength": 250,
+            "minLength": 1,
+            "pattern": "^[^\\s*?]+$",
+            "title": "Evidence Key"
+          },
+          "decision_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.-]{0,79}$"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Decision Ids"
+          },
+          "explanation": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Explanation"
+          },
+          "effect_target_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.-]{0,79}$"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Effect Target Ids",
+            "description": "Exact effect IDs whose causal target this objection reopens."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "evidence_key",
+          "decision_ids",
+          "explanation"
+        ],
+        "title": "ScientificObjection"
       },
       "ScientificPolicy": {
         "properties": {
@@ -9392,6 +10551,70 @@
         ],
         "title": "ScientificPolicy"
       },
+      "ScopeResolution": {
+        "properties": {
+          "effect_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{0,79}$",
+            "title": "Effect Id"
+          },
+          "issue": {
+            "type": "string",
+            "enum": [
+              "baseline_selection",
+              "recurring_variation",
+              "dependence"
+            ],
+            "title": "Issue"
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "modeled",
+              "removed_by_design",
+              "conditional"
+            ],
+            "title": "Resolution"
+          },
+          "procedure": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Procedure",
+            "description": "Exact fitted terms or design operations that address the issue."
+          },
+          "justification": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Justification",
+            "description": "Scientific support for the choice, including the consequences of any omissions."
+          },
+          "claim_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.-]{0,79}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Id",
+            "description": "Required for a conditional resolution. Cite the effect's exact prerequisite or omit this field."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "effect_id",
+          "issue",
+          "resolution",
+          "procedure",
+          "justification"
+        ],
+        "title": "ScopeResolution"
+      },
       "ScriptAttempt": {
         "properties": {
           "step": {
@@ -9418,6 +10641,29 @@
       },
       "SelectionPreview": {
         "properties": {
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
+          },
+          "question_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Revision"
+          },
           "question": {
             "type": "string",
             "title": "Question"
@@ -9436,9 +10682,18 @@
             "type": "integer",
             "title": "Dataset Version Number"
           },
+          "context_revision_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Context Revision Id"
+          },
           "context_revision_number": {
             "type": "integer",
             "title": "Context Revision Number"
+          },
+          "live_execution": {
+            "type": "boolean",
+            "title": "Live Execution"
           },
           "fingerprint": {
             "type": "string",
@@ -9453,10 +10708,45 @@
           "dataset_id",
           "version_id",
           "dataset_version_number",
+          "context_revision_id",
           "context_revision_number",
+          "live_execution",
           "fingerprint"
         ],
         "title": "SelectionPreview"
+      },
+      "SelectionRuleReview": {
+        "properties": {
+          "step_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{0,79}$",
+            "title": "Step Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "data_adaptive",
+              "ambiguous"
+            ],
+            "title": "Kind"
+          },
+          "procedure": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Procedure",
+            "description": "Exact selection rule from the policy. Identify any free numerical choice."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "step_id",
+          "kind",
+          "procedure"
+        ],
+        "title": "SelectionRuleReview"
       },
       "SendTurn": {
         "properties": {
@@ -9484,6 +10774,16 @@
             "type": "array",
             "maxItems": 4,
             "title": "Artifact Ids"
+          },
+          "analysis_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Analysis Ids",
+            "description": "Selected published run IDs from this conversation."
           },
           "mode": {
             "type": "string",
@@ -10048,6 +11348,79 @@
         ],
         "title": "StepOutput"
       },
+      "TemporalAuthority": {
+        "properties": {
+          "time": {
+            "type": "string",
+            "title": "Time"
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "year",
+              "month"
+            ],
+            "title": "Frequency"
+          },
+          "outcome": {
+            "type": "string",
+            "title": "Outcome"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "common_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}(-\\d{2})?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Common Start"
+          },
+          "adoption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adoption"
+          },
+          "never_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Never Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "time",
+          "frequency",
+          "outcome"
+        ],
+        "title": "TemporalAuthority"
+      },
       "TestCalibration": {
         "properties": {
           "statistic": {
@@ -10069,6 +11442,25 @@
             "minLength": 1,
             "title": "Tail Formula",
             "description": "The exact p-value formula, including the tail and any denominator, ties, or observed assignment."
+          },
+          "tail_comparison": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "<",
+                  "<=",
+                  ">",
+                  ">=",
+                  "analytic"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tail Comparison",
+            "description": "For one-sided tests, compare reference statistic to observed statistic. Use analytic for a distribution tail."
           }
         },
         "additionalProperties": false,
@@ -10138,6 +11530,53 @@
         "additionalProperties": false,
         "type": "object",
         "title": "TrajectorySupport"
+      },
+      "TurnProgress": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "calls": {
+            "type": "integer",
+            "title": "Calls"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "terminal": {
+            "type": "boolean",
+            "title": "Terminal"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "stage",
+          "calls",
+          "updated_at",
+          "terminal"
+        ],
+        "title": "TurnProgress"
       },
       "TurnView": {
         "properties": {
@@ -10246,6 +11685,18 @@
               }
             ],
             "title": "Applied Revision Id"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
           }
         },
         "additionalProperties": false,
@@ -10425,14 +11876,7 @@
             "title": "Verifier Sha256"
           },
           "profile": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/VerificationProfile"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/VerificationProfile"
           },
           "checks": {
             "items": {
@@ -10459,6 +11903,7 @@
           "fixture_sha256",
           "frozen_inputs_sha256",
           "verifier_sha256",
+          "profile",
           "checks",
           "verified_at"
         ],
@@ -10470,15 +11915,7 @@
             "$ref": "#/components/schemas/ArtifactLocator"
           },
           "result": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/VerifiedResult"
-              },
-              {
-                "$ref": "#/components/schemas/PolicyAggregate"
-              }
-            ],
-            "title": "Result"
+            "$ref": "#/components/schemas/PolicyAggregate"
           }
         },
         "additionalProperties": false,
@@ -10488,40 +11925,6 @@
           "result"
         ],
         "title": "VerifiedArtifact"
-      },
-      "VerifiedResult": {
-        "properties": {
-          "primary": {
-            "$ref": "#/components/schemas/ExactStatistic"
-          },
-          "placebo": {
-            "$ref": "#/components/schemas/ExactStatistic"
-          },
-          "checks": {
-            "items": {
-              "$ref": "#/components/schemas/PublishedCheck"
-            },
-            "type": "array",
-            "title": "Checks"
-          },
-          "scope": {
-            "$ref": "#/components/schemas/ResultPopulation"
-          },
-          "units": {
-            "type": "string",
-            "title": "Units"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "primary",
-          "placebo",
-          "checks",
-          "scope",
-          "units"
-        ],
-        "title": "VerifiedResult"
       },
       "VersionView": {
         "properties": {
@@ -10615,6 +12018,38 @@
           "null_value"
         ],
         "title": "WaldArithmetic"
+      },
+      "WithheldResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "effect_id": {
+            "type": "string",
+            "title": "Effect Id"
+          },
+          "check_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Check Ids"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "effect_id",
+          "check_ids",
+          "reason"
+        ],
+        "title": "WithheldResult"
       },
       "WorkspaceView": {
         "properties": {

@@ -17,7 +17,10 @@ const files = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry)
 const graph = new Map();
 const errors = [];
 const feature = (path) => /\/features\/(chat|analysis-run|context)\//.exec(path)?.[1];
-const brief = resolve(root, "src/features/context/analysis-brief.tsx");
+const contextViews = new Set(["analysis-brief", "pack-inspector"].map((name) =>
+  resolve(root, `src/features/context/${name}.tsx`)));
+const runExports = new Set(["progress.tsx", "runs.ts"].map((name) =>
+  resolve(root, `src/features/analysis-run/${name}`)));
 const workspace = resolve(root, "src/features/context/workspace.tsx");
 const chatWorkspace = resolve(root, "src/features/chat/workspace.tsx");
 const router = resolve(root, "src/app/router.tsx");
@@ -40,7 +43,7 @@ for (const path of files(resolve(root, "src"))) {
       if (target?.startsWith(resolve(root, "src"))) {
         if (
           feature(target) === "context" && feature(path) !== "context"
-          && target !== brief && !(path === router && target === workspace)
+          && !contextViews.has(target) && !(path === router && target === workspace)
         ) {
           errors.push(`${relative(root, path)}: private Context dependency ${relative(root, target)}`);
         }
@@ -68,10 +71,10 @@ for (const path of graph.keys()) {
     if (seen.has(current)) continue;
     seen.add(current);
     const targetOwner = feature(current);
-    const privateContext = targetOwner === "context" && current !== brief;
+    const sharedView = contextViews.has(current) || (owner === "chat" && runExports.has(current));
     if (
-      (targetOwner && targetOwner !== owner && (targetOwner !== "context" || privateContext))
-      || (path === brief && current !== brief && privateContext)
+      (targetOwner && targetOwner !== owner && !sharedView)
+      || (contextViews.has(path) && targetOwner === "context" && !contextViews.has(current))
     ) {
       errors.push(`Forbidden dependency: ${chain.map((p) => relative(root, p)).join(" -> ")}`);
       break;

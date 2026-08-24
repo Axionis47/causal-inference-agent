@@ -1,192 +1,139 @@
 import { expect, test } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { login } from "./login";
+import {
+  applyProposal,
+  controls,
+  download,
+  getJson,
+  headers,
+  saveParallelEdit,
+  waitForPost,
+} from "./support";
 
 const manifest = process.env.E2E_CHAT_BOUNDARY_BASELINE;
 const baseline = manifest ? JSON.parse(readFileSync(manifest, "utf8")) : null;
-const headers = { "X-Causal-Client": "web" };
-
 test.skip(!baseline, "Provide the isolated Chat baseline and fixture worker.");
 
 test("reopens an artifact and recovers the same turn through the Chat UI", async ({
   page,
   browser,
 }) => {
-  const email = process.env.E2E_CHAT_REVIEW_EMAIL!;
-  const password = process.env.E2E_CHAT_REVIEW_PASSWORD!;
-  await page.goto("/login");
-  await page.getByLabel("Email address", { exact: true }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Log in", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Dataset library." }),
-  ).toBeVisible();
-
+  const account = {
+    email: process.env.E2E_CHAT_REVIEW_EMAIL!,
+    password: process.env.E2E_CHAT_REVIEW_PASSWORD!,
+  };
+  await login(page, account);
+  const { button, link } = controls(page);
   const version = baseline.dataset.version.id;
+  const revision = baseline.completed.context_revision_id;
   const path = `/datasets/${baseline.dataset.id}/chat/${version}`;
   await page.goto(`${path}?conversation=${baseline.completed.id}`);
   await expect(page.getByText("The group summary is available.")).toBeVisible();
   await page.getByText("Computed facts & files", { exact: true }).click();
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("link", { name: "means.csv", exact: true }).click();
-  const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe("means.csv");
-  expect(
-    createHash("sha256")
-      .update(readFileSync((await download.path())!))
-      .digest("hex"),
-  ).toBe(baseline.downloads["means.csv"].sha256);
+  const bytes = await download(page, link("means.csv"), "means.csv");
+  expect(createHash("sha256").update(bytes).digest("hex")).toBe(
+    baseline.downloads["means.csv"].sha256,
+  );
 
-  await page
-    .getByRole("link", { name: "New conversation", exact: true })
-    .click();
+  await link("New conversation").click();
   const title = `Browser retry review ${randomUUID().slice(0, 8)}`;
   await page.getByLabel("Conversation title").fill(title);
-  await page
-    .getByLabel("Context revision")
-    .selectOption(baseline.completed.context_revision_id);
-  await page.getByRole("button", { name: "Create conversation" }).click();
-  await expect(page).toHaveURL(/conversation=/);
+  await page.getByLabel("Context revision").selectOption(revision);
+  await button("Create conversation").click();
+  await expect(page).toHaveURL((url) => !!url.searchParams.get("conversation"));
   const id = new URL(page.url()).searchParams.get("conversation");
-  expect(id).toBeTruthy();
   const base = `/api/conversations/${id}`;
   const message = page.getByLabel("Your message", { exact: true });
-  await message.fill(
-    `Exercise browser retry for the score column. ${randomUUID()}`,
-  );
-  const sending = page.waitForResponse(
-    (response) =>
-      response.url().endsWith(base + "/turns") &&
-      response.request().method() === "POST",
-  );
-  await page.getByRole("button", { name: "Send message" }).click();
+  await message.fill(`Exercise browser retry for the score column. ${randomUUID()}`);
+  const sending = waitForPost(page, base + "/turns");
+  await button("Send message").click();
   const accepted = await sending;
   expect(accepted.status()).toBe(202);
-  const submitted = accepted.request().postDataJSON();
   const turn = await accepted.json();
-  await expect(page.getByRole("alert")).toContainText(
-    "Controlled browser provider interruption",
-  );
+  await expect(page.getByRole("alert")).toContainText("Controlled browser provider interruption");
   const replay = await page.request.post(base + "/turns", {
     headers,
-    data: submitted,
+    data: accepted.request().postDataJSON(),
   });
   expect(replay.status()).toBe(202);
-  expect(await replay.json()).toMatchObject({
-    id: turn.id,
-    status: "failed",
-    calls: 2,
-  });
+  expect(await replay.json()).toMatchObject({ id: turn.id, status: "failed", calls: 2 });
 
-  await page.getByRole("button", { name: "Retry this turn" }).click();
-  await expect(
-    page.getByText("Recovered the saved interpretation.", { exact: true }),
-  ).toBeVisible();
-  const get = async () => {
-    const response = await page.request.get(base);
-    expect(response.status()).toBe(200);
-    return response.json();
-  };
-  expect((await get()).turns).toMatchObject([
+  await button("Retry this turn").click();
+  const recovered = page.getByText("Recovered the saved interpretation.", { exact: true });
+  await expect(recovered).toBeVisible();
+  expect((await getJson(page, base)).turns).toMatchObject([
     { id: turn.id, status: "succeeded", calls: 3 },
   ]);
 
-  await page
-    .getByRole("navigation", { name: "Dataset workspace" })
-    .getByRole("link", { name: "Analysis", exact: true })
-    .click();
-  const started = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/api/analysis-runs") &&
-      response.request().method() === "POST",
+  const draft = "Keep this draft when the run starts.";
+  await message.fill(draft);
+  await button("Context Pack").click();
+  // The first launch commits, but the browser never receives its response.
+  let committedRun = "";
+  await page.route(
+    "**/api/analysis-runs",
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      committedRun = (await response.json()).id;
+      await route.abort("connectionreset");
+    },
+    { times: 1 },
   );
-  await page
-    .getByRole("button", { name: "Start Analysis", exact: true })
-    .click();
+  await button("Start Analysis").click();
+  const started = waitForPost(page, "/api/analysis-runs");
+  await button("Retry start").click();
   const launch = await started;
   expect(launch.status()).toBe(201);
   const frozen = await launch.json();
-  expect(frozen.context_revision_id).toBe(
-    baseline.completed.context_revision_id,
+  expect(frozen).toMatchObject({ id: committedRun, context_revision_id: revision });
+  await expect(page).toHaveURL(
+    (url) => url.pathname === path && url.searchParams.get("run") === frozen.id,
   );
-  await expect(page).toHaveURL(new RegExp(frozen.id));
-  await page
-    .getByRole("navigation", { name: "Dataset workspace" })
-    .getByRole("link", { name: "Chat", exact: true })
-    .click();
-
-  await page
-    .getByRole("button", { name: "Update context", exact: true })
-    .click();
-  await message.fill("Record this qualification: the score is descriptive.");
-  await page.getByRole("button", { name: "Send message" }).click();
-  await page
-    .getByRole("button", { name: "Apply changes", exact: true })
-    .click();
+  await expect(message).toHaveValue(draft);
+  const panel = page.getByRole("complementary", { name: "Analysis progress" });
+  await expect(panel.getByRole("list", { name: "Analysis stages" })).toBeVisible();
   await expect(
-    page.getByRole("link", { name: "Inspect saved revision", exact: true }),
+    panel.getByText(frozen.question, { exact: true }).filter({ visible: true }),
   ).toBeVisible();
-  const selected = await get();
+
+  await applyProposal(page, "Record this qualification: the score is descriptive.");
+  const selected = await getJson(page, base);
+  await expect(button("Start Analysis")).toBeVisible();
   const proposal = selected.turns[1];
   expect(proposal.applied_revision_id).toBe(selected.context_revision_id);
-  expect(proposal.applied_revision_id).not.toBe(
-    baseline.completed.context_revision_id,
-  );
-  const repeated = await page.request.post(
-    base + `/turns/${proposal.id}/apply-context`,
-    { headers, data: {} },
-  );
+  expect(proposal.applied_revision_id).not.toBe(revision);
+  const repeated = await page.request.post(base + `/turns/${proposal.id}/apply-context`, {
+    headers,
+    data: {},
+  });
   expect(repeated.status()).toBe(200);
   expect(await repeated.json()).toEqual(selected);
 
+  const inspected = link("Inspect selected context");
+  await button("Context Pack").click();
+  await expect(inspected).toHaveAttribute("href", new RegExp(selected.context_revision_id));
+  await button("Run progress").click();
+  await controls(panel).link("Inspect run").click();
+  await expect(inspected).toHaveAttribute("href", new RegExp(frozen.context_revision_id));
+
   const reviewer = await browser.newContext();
   try {
-    const login = await reviewer.request.post("/api/auth/login", {
-      headers,
-      data: { email, password },
-    });
-    expect(login.status()).toBe(200);
-    const advance = await reviewer.request.post(
-      `/api/versions/${version}/context/revisions`,
-      {
-        headers,
-        data: {
-          submission_id: randomUUID(),
-          expected_revision_id: selected.context_revision_id,
-          state: "reviewed",
-          edits: [
-            {
-              action: "add",
-              key: "dataset.qualifications",
-              statement: {
-                value: "A second browser session added a qualification.",
-              },
-            },
-          ],
-        },
-      },
-    );
-    expect(advance.status()).toBe(201);
+    const signedIn = await reviewer.request.post("/api/auth/login", { headers, data: account });
+    expect(signedIn.status()).toBe(200);
+    await saveParallelEdit(reviewer.request, version, selected.context_revision_id);
   } finally {
     await reviewer.close();
   }
   await page.goto(path);
-  await page.getByRole("link", { name: new RegExp(title) }).click();
-  await expect(
-    page.getByText("A newer context revision exists.", { exact: false }),
-  ).toBeVisible();
-  await expect(
-    page.getByText("Recovered the saved interpretation.", { exact: true }),
-  ).toBeVisible();
-  const reopened = await get();
+  await page.getByRole("link", { name: title }).click();
+  await expect(page.getByText("A newer context revision exists.")).toBeVisible();
+  await expect(recovered).toBeVisible();
+  const reopened = await getJson(page, base);
   expect(reopened.context_revision_id).toBe(selected.context_revision_id);
-  expect(reopened.turns[0].context_revision_id).toBe(
-    baseline.completed.context_revision_id,
-  );
-  const run = await page.request.get(`/api/analysis-runs/${frozen.id}`);
-  expect(run.status()).toBe(200);
-  expect(await run.json()).toEqual(frozen);
-  expect(reopened.turns[1].applied_revision_id).toBe(
-    proposal.applied_revision_id,
-  );
+  expect(reopened.turns[0].context_revision_id).toBe(revision);
+  expect(reopened.turns[1].applied_revision_id).toBe(proposal.applied_revision_id);
+  expect(await getJson(page, `/api/analysis-runs/${frozen.id}`)).toEqual(frozen);
 });

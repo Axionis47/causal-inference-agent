@@ -11,7 +11,14 @@ export type ContextLocation = {
   datasetId: string;
   versionId: string;
   revision: string | null;
+  fromConversation?: string;
 };
+
+export function entrySection(key: string): string {
+  const [section, column] = key.split(".", 2);
+  if (section === "columns" && column) return `columns.${column}`;
+  return section === "concepts" || section === "relationships" ? section : "dataset";
+}
 
 export function ContextReferences({
   references,
@@ -27,7 +34,7 @@ export function ContextReferences({
   onNavigate?: () => void;
 }) {
   return (
-    <div className="evidence-links">
+    <div className="mt-2 flex flex-wrap gap-2 text-[10px]">
       {references.length ? (
         references.map((reference) => {
           const proposed = /^edit:(\d+)$/.exec(reference);
@@ -58,31 +65,20 @@ export function ContextReferences({
             value && typeof value === "object" && "value" in value
               ? (value as Record<string, unknown>)
               : undefined;
-          const section =
-            parts[0] === "columns" && parts[1]
-              ? parts.slice(0, 2).join(".")
-              : ["concepts", "relationships"].includes(parts[0] ?? "")
-                ? parts[0]!
-                : "dataset";
           return (
             <div key={reference} className="min-w-0">
               {typeof statement?.value === "string" && (
-                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  {statement.value}
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{statement.value}</p>
+              )}
+              {typeof statement?.qualifications === "string" && statement.qualifications && (
+                <p className="subtext [overflow-wrap:anywhere]">
+                  Qualifications: {statement.qualifications}
                 </p>
               )}
-              {typeof statement?.qualifications === "string" &&
-                statement.qualifications && (
-                  <p className="subtext [overflow-wrap:anywhere]">
-                    Qualifications: {statement.qualifications}
-                  </p>
-                )}
               {typeof statement?.basis === "string" && (
                 <p className="subtext">
                   {statement.basis.replaceAll("_", " ")}
-                  {typeof statement.status === "string"
-                    ? ` / ${statement.status}`
-                    : ""}
+                  {typeof statement.status === "string" ? ` / ${statement.status}` : ""}
                 </p>
               )}
               <Link
@@ -93,7 +89,13 @@ export function ContextReferences({
                   datasetId: location.datasetId,
                   versionId: location.versionId,
                 }}
-                search={{ revision: location.revision ?? undefined, section }}
+                search={{
+                  revision: location.revision ?? undefined,
+                  section: entrySection(reference),
+                  ...(location.fromConversation && {
+                    fromConversation: location.fromConversation,
+                  }),
+                }}
                 onClick={onNavigate}
               >
                 {reference}
@@ -120,19 +122,10 @@ export function BriefDetails({
   content?: Content;
 }) {
   const optionalUnknowns = brief.optional_unknowns ?? [];
-  const current =
-    "exposures" in brief || "outcome_columns" in brief || "evidence" in brief;
+  const current = "exposures" in brief || "outcome_columns" in brief || "evidence" in brief;
   const historical = "target" in brief || "treatments" in brief;
-  const outcome = current
-    ? brief.outcome_columns
-    : historical
-      ? brief.target?.column_ids
-      : [];
-  const exposures = current
-    ? brief.exposures
-    : historical
-      ? brief.treatments
-      : [];
+  const outcome = current ? brief.outcome_columns : historical ? brief.target?.column_ids : [];
+  const exposures = current ? brief.exposures : historical ? brief.treatments : [];
   const supporting = current
     ? [
         ...Object.values(brief.evidence ?? {}).flat(),
@@ -144,10 +137,7 @@ export function BriefDetails({
     : historical
       ? [
           brief.target?.meaning,
-          ...(brief.treatments ?? []).flatMap(({ meaning, change }) => [
-            meaning,
-            change,
-          ]),
+          ...(brief.treatments ?? []).flatMap(({ meaning, change }) => [meaning, change]),
           brief.comparison,
           brief.population,
           brief.unit,
@@ -173,9 +163,7 @@ export function BriefDetails({
         <p className="subtext">Outcome columns {columnNames(outcome ?? [])}</p>
       )}
       {exposureGroups.length > 0 && (
-        <p className="subtext">
-          Exposure bindings {exposureGroups.join(" / ")}
-        </p>
+        <p className="subtext">Exposure bindings {exposureGroups.join(" / ")}</p>
       )}
       <ContextReferences
         references={[...new Set(supporting)]}
@@ -196,7 +184,7 @@ export function BriefDetails({
       {"source" in brief && (
         <details className="mt-3">
           <summary>Application provenance</summary>
-          <pre className="analysis-code">
+          <pre className="max-h-88 overflow-auto border border-border bg-background p-3.5 text-[11px] whitespace-pre-wrap wrap-anywhere">
             {JSON.stringify(brief.source, null, 2)}
           </pre>
         </details>

@@ -1,13 +1,15 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export function DatasetPageButtons({
+export function DatasetPaging({
   page,
   hasNext,
   name,
   onPage,
+  range,
 }: {
   page: number;
+  range?: string;
   hasNext: boolean;
   name: "dataset" | "preview";
   onPage: (page: number) => void;
@@ -29,9 +31,13 @@ export function DatasetPageButtons({
   }
 
   return (
-    <>
-      {button("Previous")}
-      {button("Next")}
-    </>
+    <div className="table-footer">
+      <span aria-live="polite">{range ?? `Page ${page}`}</span>
+      <div className="flex items-center gap-2">
+        {range && <span>Page {page}</span>}
+        {button("Previous")}
+        {button("Next")}
+      </div>
+    </div>
   );
 }

@@ -158,6 +158,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/versions/{version_id}/context/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status_api_versions__version_id__context_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/versions/{version_id}/context/sources": {
         parameters: {
             query?: never;
@@ -346,6 +363,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/conversations/{conversation_id}/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Question */
+        post: operations["save_question_api_conversations__conversation_id__questions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/conversations/{conversation_id}/turns": {
         parameters: {
             query?: never;
@@ -357,6 +391,23 @@ export interface paths {
         put?: never;
         /** Send */
         post: operations["send_api_conversations__conversation_id__turns_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/conversations/{conversation_id}/turns/{turn_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Turn Progress */
+        get: operations["turn_progress_api_conversations__conversation_id__turns__turn_id__progress_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -441,6 +492,23 @@ export interface paths {
         };
         /** Detail */
         get: operations["detail_api_analysis_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analysis-runs/{run_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Progress */
+        get: operations["progress_api_analysis_runs__run_id__progress_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -844,6 +912,11 @@ export interface components {
              * @description Executable predicate for selecting among the declared outcomes, with the exact statistic, threshold or criterion, boundary rule, and sample scope.
              */
             decision_rule?: string | null;
+            /**
+             * Threshold Parameter
+             * @description Name of the scalar numeric parameter on this check's step for a categorical pretreatment fit decision.
+             */
+            threshold_parameter?: string | null;
             /** Required */
             required: boolean;
             /** Valid Outcomes */
@@ -853,6 +926,8 @@ export interface components {
              * @description Exact adverse labels from valid_outcomes. All remaining labels are passing labels.
              */
             adverse_outcomes?: string[] | null;
+            /** @description Only for a local required data check. List all and only dependent result IDs. Omit to block all. */
+            partial_release?: components["schemas"]["PartialRelease"] | null;
             /** On Failure */
             on_failure: string;
             /** On Missing */
@@ -916,9 +991,9 @@ export interface components {
             requirements_sha256: string;
             plan: components["schemas"]["CodingPlan"];
             /** Program Sha256 */
-            program_sha256?: string | null;
+            program_sha256: string;
             /** Driver Sha256 */
-            driver_sha256?: string | null;
+            driver_sha256: string;
             /**
              * Attempt
              * @default 1
@@ -929,9 +1004,9 @@ export interface components {
         CodingPlan: {
             /**
              * Schema Version
-             * @enum {integer}
+             * @constant
              */
-            schema_version: 1 | 2;
+            schema_version: 2;
             /** Bindings */
             bindings: components["schemas"]["DataBinding"][];
             /** Steps */
@@ -1093,6 +1168,7 @@ export interface components {
         };
         /** ContextContent */
         ContextContent: {
+            temporal?: components["schemas"]["ReviewedTiming"] | null;
             dataset?: components["schemas"]["DatasetContext"];
             /** Columns */
             columns?: {
@@ -1128,6 +1204,14 @@ export interface components {
              */
             reason: string;
         };
+        /** ContextStatus */
+        ContextStatus: {
+            /** Current Revision Id */
+            current_revision_id: string | null;
+            /** Source Count */
+            source_count: number;
+            preparation: components["schemas"]["PreparationView"] | null;
+        };
         /** ConversationDetail */
         ConversationDetail: {
             /**
@@ -1149,6 +1233,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Question Id */
+            question_id?: string | null;
             /** Turns */
             turns: components["schemas"]["TurnView"][];
             /** Artifacts */
@@ -1239,6 +1325,11 @@ export interface components {
             time_window: string;
             /** Missingness */
             missingness: string;
+            /**
+             * Require Complete Keys
+             * @description True when every required observation key must be present, beyond uniqueness of observed keys.
+             */
+            require_complete_keys?: boolean | null;
             /**
              * Unbound Columns Rationale
              * @description Scientific rationale for leaving relevant or unresolved columns out of this runtime scope.
@@ -1376,13 +1467,22 @@ export interface components {
         };
         /** DesignView */
         DesignView: {
+            scientific_challenge?: components["schemas"]["ScientificChallengeReceipt"] | null;
+            /** Decisions */
+            decisions?: components["schemas"]["SavedDecision"][];
+            /** Objections */
+            objections?: components["schemas"]["ScientificObjection"][];
             /**
              * State
              * @enum {string}
              */
             state: "evidence_only" | "queued" | "designing" | "policy_accepted" | "disposition";
+            /** Phase */
+            phase: ("coverage" | "skeptic_plan" | "author_plan" | "proposal" | "critique" | "reconsider" | "coding_review" | "seal" | "accepted" | "stopped") | null;
             coverage: components["schemas"]["Coverage"];
             policy: components["schemas"]["PolicyRecord"] | null;
+            /** Coding Reviews */
+            coding_reviews?: components["schemas"]["ReviewReceipt"][];
             disposition: components["schemas"]["DesignDisposition"] | null;
             /** History */
             history: components["schemas"]["PolicySummary"][];
@@ -1569,18 +1669,6 @@ export interface components {
             /** Source Sha256 */
             source_sha256?: string | null;
         };
-        /** ExactRatio */
-        ExactRatio: {
-            /** Numerator */
-            numerator: string;
-            /** Denominator */
-            denominator: string;
-        };
-        /** ExactStatistic */
-        ExactStatistic: {
-            effect: components["schemas"]["ExactRatio"];
-            p_value: components["schemas"]["ExactRatio"];
-        };
         /** ExecutionView */
         ExecutionView: {
             /**
@@ -1657,6 +1745,28 @@ export interface components {
             policy: components["schemas"]["PolicyRecord"];
             /** Is Current */
             is_current: boolean;
+        };
+        /** ImplementationGap */
+        ImplementationGap: {
+            /** Decision Ids */
+            decision_ids: string[];
+            /** Result Ids */
+            result_ids: string[];
+            /** Effect Target Ids */
+            effect_target_ids?: string[];
+            /** Ambiguity */
+            ambiguity: string;
+            /** Alternatives */
+            alternatives: string;
+        };
+        /** ImplementationReview */
+        ImplementationReview: {
+            /** Selection Rules */
+            selection_rules?: components["schemas"]["SelectionRuleReview"][];
+            /** Summary */
+            summary: string;
+            /** Gaps */
+            gaps: components["schemas"]["ImplementationGap"][];
         };
         /** InferenceSpec */
         InferenceSpec: {
@@ -1778,6 +1888,11 @@ export interface components {
             version: number;
             /** Definition */
             definition: string;
+            /**
+             * Uses Instruments
+             * @description Whether this operation fits an instrumental-variable model requiring first-stage diagnostics.
+             */
+            uses_instruments?: boolean | null;
             /** Parameters */
             parameters?: components["schemas"]["Parameter"][];
             optimization?: components["schemas"]["OptimizationSpec"] | null;
@@ -1823,6 +1938,16 @@ export interface components {
              */
             value: number | boolean | string | (number | boolean | string)[];
         };
+        /** PartialRelease */
+        PartialRelease: {
+            /** Withhold */
+            withhold: string[];
+            /**
+             * Justification
+             * @description Why every remaining result is scientifically interpretable on its own.
+             */
+            justification: string;
+        };
         /** Participant */
         Participant: {
             /**
@@ -1844,9 +1969,11 @@ export interface components {
             /**
              * Schema Version
              * @default 2
-             * @constant
+             * @enum {integer}
              */
-            schema_version: 2;
+            schema_version: 2 | 3;
+            /** Withheld */
+            withheld?: components["schemas"]["WithheldResult"][];
             /** Source Rows */
             source_rows: number;
             /** Results */
@@ -1866,6 +1993,7 @@ export interface components {
             decision_frontier: components["schemas"]["DecisionRevision"][];
             /** Closure Sha256 */
             closure_sha256: string;
+            coding_review?: components["schemas"]["ReviewReceipt"] | null;
             /**
              * Created At
              * Format: date-time
@@ -2174,25 +2302,6 @@ export interface components {
             /** Indices */
             indices: string[];
         };
-        /** ResultPopulation */
-        ResultPopulation: {
-            /** Source Rows */
-            source_rows: number;
-            /** Eligible Rows */
-            eligible_rows: number;
-            /** Excluded Rows */
-            excluded_rows: number;
-            /**
-             * Cluster Count
-             * @constant
-             */
-            cluster_count: 4;
-            /**
-             * Assigned Count
-             * @constant
-             */
-            assigned_count: 2;
-        };
         /** ResultSpec */
         ResultSpec: {
             /** Id */
@@ -2260,6 +2369,20 @@ export interface components {
                     [key: string]: string[];
                 };
             };
+        };
+        /** ReviewReceipt */
+        ReviewReceipt: {
+            /** Draft Sha256 */
+            draft_sha256: string;
+            /** Requirements Sha256 */
+            requirements_sha256: string;
+            review: components["schemas"]["ImplementationReview"];
+        };
+        /** ReviewedTiming */
+        ReviewedTiming: {
+            /** Source Key */
+            source_key: string;
+            authority: components["schemas"]["TemporalAuthority"];
         };
         /** RevisionSummary */
         RevisionSummary: {
@@ -2363,9 +2486,16 @@ export interface components {
             run_id: string;
             /** Title */
             title: string;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
         };
         /** RunBinding */
         RunBinding: {
+            /** Question Id */
+            question_id?: string | null;
             /**
              * Id
              * Format: uuid
@@ -2387,6 +2517,8 @@ export interface components {
              * @constant
              */
             state: "evidence_ready";
+            /** Question Revision */
+            question_revision?: number | null;
             /**
              * Owner Id
              * Format: uuid
@@ -2479,8 +2611,42 @@ export interface components {
             /** Next Offset */
             next_offset: number | null;
         };
+        /** RunProgress */
+        RunProgress: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Design
+             * @enum {string}
+             */
+            design: "evidence_only" | "queued" | "designing" | "policy_accepted" | "disposition";
+            /** Phase */
+            phase: ("coverage" | "skeptic_plan" | "author_plan" | "proposal" | "critique" | "reconsider" | "coding_review" | "seal" | "accepted" | "stopped") | null;
+            coverage: components["schemas"]["Coverage"];
+            /**
+             * Coding
+             * @enum {string}
+             */
+            coding: "not_enabled" | "waiting_for_policy" | "queued" | "coding" | "verifying" | "verified" | "blocked";
+            /** Attempt */
+            attempt: number | null;
+            execution: components["schemas"]["ExecutionView"];
+            /** Reason */
+            reason: string | null;
+            /** Trajectory */
+            trajectory: components["schemas"]["RunTransition"][];
+            /** Events */
+            events: components["schemas"]["RunEvent"][];
+            /** Terminal */
+            terminal: boolean;
+        };
         /** RunSummary */
         RunSummary: {
+            /** Question Id */
+            question_id?: string | null;
             /**
              * Id
              * Format: uuid
@@ -2503,8 +2669,24 @@ export interface components {
              */
             state: "evidence_ready";
         };
+        /** RunTransition */
+        RunTransition: {
+            /** Summary */
+            summary: string;
+            /** Sequence */
+            sequence: number;
+            /** Stage */
+            stage: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** SaveInput */
         SaveInput: {
+            /** Temporal */
+            temporal?: components["schemas"]["ReviewedTiming"] | "remove" | null;
             /**
              * Submission Id
              * Format: uuid
@@ -2530,6 +2712,75 @@ export interface components {
             leave_remaining_unresolved: boolean;
             analysis_brief?: components["schemas"]["QuestionSelection"] | null;
         };
+        /** SaveQuestion */
+        SaveQuestion: {
+            /**
+             * Submission Id
+             * Format: uuid
+             */
+            submission_id: string;
+            /**
+             * Expected Context Revision Id
+             * Format: uuid
+             */
+            expected_context_revision_id: string;
+            /** Expected Question Id */
+            expected_question_id: string | null;
+            /** Question */
+            question: string;
+        };
+        /** SavedDecision */
+        SavedDecision: {
+            /** Id */
+            id: string;
+            /** Statement */
+            statement: string;
+            /** Evidence Keys */
+            evidence_keys?: string[];
+            /** Depends On */
+            depends_on?: string[];
+            /** Revision */
+            revision: number;
+            /** Dependencies */
+            dependencies: components["schemas"]["DecisionRevision"][];
+        };
+        /** ScientificChallengeReceipt */
+        ScientificChallengeReceipt: {
+            /** Input Sha256 */
+            input_sha256: string;
+            /** Summary */
+            summary: string;
+            checks: components["schemas"]["ScientificChecks"];
+        };
+        /** ScientificChecks */
+        ScientificChecks: {
+            /** Scope Resolutions */
+            scope_resolutions?: components["schemas"]["ScopeResolution"][];
+            /** Identification */
+            identification: string;
+            /** Counterfactual */
+            counterfactual: string;
+            /** Mean Structure */
+            mean_structure: string;
+            /** Inference Support */
+            inference_support: string;
+            /** Numerical Contract */
+            numerical_contract: string;
+        };
+        /** ScientificObjection */
+        ScientificObjection: {
+            /** Evidence Key */
+            evidence_key: string;
+            /** Decision Ids */
+            decision_ids: string[];
+            /** Explanation */
+            explanation: string;
+            /**
+             * Effect Target Ids
+             * @description Exact effect IDs whose causal target this objection reopens.
+             */
+            effect_target_ids?: string[];
+        };
         /** ScientificPolicy */
         ScientificPolicy: {
             /** Effects */
@@ -2544,6 +2795,36 @@ export interface components {
             /** Results */
             results: components["schemas"]["ResultSpec"][];
         };
+        /** ScopeResolution */
+        ScopeResolution: {
+            /** Effect Id */
+            effect_id: string;
+            /**
+             * Issue
+             * @enum {string}
+             */
+            issue: "baseline_selection" | "recurring_variation" | "dependence";
+            /**
+             * Resolution
+             * @enum {string}
+             */
+            resolution: "modeled" | "removed_by_design" | "conditional";
+            /**
+             * Procedure
+             * @description Exact fitted terms or design operations that address the issue.
+             */
+            procedure: string;
+            /**
+             * Justification
+             * @description Scientific support for the choice, including the consequences of any omissions.
+             */
+            justification: string;
+            /**
+             * Claim Id
+             * @description Required for a conditional resolution. Cite the effect's exact prerequisite or omit this field.
+             */
+            claim_id?: string | null;
+        };
         /** ScriptAttempt */
         ScriptAttempt: {
             /** Step */
@@ -2555,6 +2836,10 @@ export interface components {
         };
         /** SelectionPreview */
         SelectionPreview: {
+            /** Question Id */
+            question_id?: string | null;
+            /** Question Revision */
+            question_revision?: number | null;
             /** Question */
             question: string;
             /**
@@ -2569,10 +2854,32 @@ export interface components {
             version_id: string;
             /** Dataset Version Number */
             dataset_version_number: number;
+            /**
+             * Context Revision Id
+             * Format: uuid
+             */
+            context_revision_id: string;
             /** Context Revision Number */
             context_revision_number: number;
+            /** Live Execution */
+            live_execution: boolean;
             /** Fingerprint */
             fingerprint: string;
+        };
+        /** SelectionRuleReview */
+        SelectionRuleReview: {
+            /** Step Id */
+            step_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fixed" | "data_adaptive" | "ambiguous";
+            /**
+             * Procedure
+             * @description Exact selection rule from the policy. Identify any free numerical choice.
+             */
+            procedure: string;
         };
         /** SendTurn */
         SendTurn: {
@@ -2587,6 +2894,11 @@ export interface components {
             text: string;
             /** Artifact Ids */
             artifact_ids?: string[];
+            /**
+             * Analysis Ids
+             * @description Selected published run IDs from this conversation.
+             */
+            analysis_ids?: string[];
             /**
              * Mode
              * @default chat
@@ -2824,6 +3136,26 @@ export interface components {
              */
             selectable_columns?: string[] | null;
         };
+        /** TemporalAuthority */
+        TemporalAuthority: {
+            /** Time */
+            time: string;
+            /**
+             * Frequency
+             * @enum {string}
+             */
+            frequency: "year" | "month";
+            /** Outcome */
+            outcome: string;
+            /** Unit */
+            unit?: string | null;
+            /** Common Start */
+            common_start?: string | null;
+            /** Adoption */
+            adoption?: string | null;
+            /** Never Code */
+            never_code?: string | null;
+        };
         /** TestCalibration */
         TestCalibration: {
             /** Statistic */
@@ -2838,6 +3170,11 @@ export interface components {
              * @description The exact p-value formula, including the tail and any denominator, ties, or observed assignment.
              */
             tail_formula: string;
+            /**
+             * Tail Comparison
+             * @description For one-sided tests, compare reference statistic to observed statistic. Use analytic for a distribution tail.
+             */
+            tail_comparison?: ("<" | "<=" | ">" | ">=" | "analytic") | null;
         };
         /** TrajectorySupport */
         TrajectorySupport: {
@@ -2861,6 +3198,30 @@ export interface components {
              * @description Claim about focal exposure or anticipation altering the observations treated as baseline.
              */
             pre_intervention_exposure_claim?: string | null;
+        };
+        /** TurnProgress */
+        TurnProgress: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** Stage */
+            stage: string;
+            /** Calls */
+            calls: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Terminal */
+            terminal: boolean;
         };
         /** TurnView */
         TurnView: {
@@ -2909,6 +3270,8 @@ export interface components {
             context_revision_id?: string | null;
             /** Applied Revision Id */
             applied_revision_id?: string | null;
+            /** Question Id */
+            question_id?: string | null;
         };
         /** UnitSpec */
         UnitSpec: {
@@ -2971,7 +3334,7 @@ export interface components {
             frozen_inputs_sha256: string;
             /** Verifier Sha256 */
             verifier_sha256: string;
-            profile?: components["schemas"]["VerificationProfile"] | null;
+            profile: components["schemas"]["VerificationProfile"];
             /** Checks */
             checks: components["schemas"]["VerificationCheck"][];
             /**
@@ -2983,18 +3346,7 @@ export interface components {
         /** VerifiedArtifact */
         VerifiedArtifact: {
             artifact: components["schemas"]["ArtifactLocator"];
-            /** Result */
-            result: components["schemas"]["VerifiedResult"] | components["schemas"]["PolicyAggregate"];
-        };
-        /** VerifiedResult */
-        VerifiedResult: {
-            primary: components["schemas"]["ExactStatistic"];
-            placebo: components["schemas"]["ExactStatistic"];
-            /** Checks */
-            checks: components["schemas"]["PublishedCheck"][];
-            scope: components["schemas"]["ResultPopulation"];
-            /** Units */
-            units: string;
+            result: components["schemas"]["PolicyAggregate"];
         };
         /** VersionView */
         VersionView: {
@@ -3035,6 +3387,17 @@ export interface components {
              * @description Runner transformation from the fitted Wald scale into reported units. Both source programs supply the fitted estimate and its standard error before the transformation.
              */
             reporting_transform?: ("identity" | "exponential") | null;
+        };
+        /** WithheldResult */
+        WithheldResult: {
+            /** Id */
+            id: string;
+            /** Effect Id */
+            effect_id: string;
+            /** Check Ids */
+            check_ids: string[];
+            /** Reason */
+            reason: string;
         };
         /** WorkspaceView */
         WorkspaceView: {
@@ -3902,6 +4265,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    status_api_versions__version_id__context_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextStatus"];
                 };
             };
             /** @description Unauthorized */
@@ -5013,6 +5461,95 @@ export interface operations {
             };
         };
     };
+    save_question_api_conversations__conversation_id__questions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveQuestion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationDetail"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     send_api_conversations__conversation_id__turns_post: {
         parameters: {
             query?: never;
@@ -5098,6 +5635,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    turn_progress_api_conversations__conversation_id__turns__turn_id__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
                 };
             };
         };
@@ -5615,6 +6238,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    progress_api_analysis_runs__run_id__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["Error"];
                 };
             };
         };
@@ -6227,6 +6935,7 @@ export interface operations {
         parameters: {
             query?: {
                 offset?: number;
+                search?: string;
             };
             header?: never;
             path: {

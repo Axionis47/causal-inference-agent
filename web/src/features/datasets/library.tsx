@@ -3,17 +3,15 @@ import { ArrowUpRight, Database, FileSpreadsheet, Search } from "lucide-react";
 import { api, fileSize } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ErrorMessage, Loading } from "@/components/feedback";
-import { DatasetPageButtons } from "./paging";
+import { Loading, RetryError } from "@/components/feedback";
+import { datasetName } from "./name";
+import { DatasetPaging } from "./paging";
 import { UploadDialog } from "./upload-dialog";
+import "./datasets.css";
 
-export function DatasetLibrary({
-  page,
-  search,
-}: {
-  page: number;
-  search: string;
-}) {
+const savedDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+export default function DatasetLibrary({ page, search }: { page: number; search: string }) {
   const navigate = useNavigate();
   const query = api.useQuery("get", "/api/datasets", {
     params: { query: { page, search } },
@@ -49,37 +47,24 @@ export function DatasetLibrary({
             <Input
               name="search"
               aria-label="Search datasets"
-              placeholder="Search by title..."
+              type="search"
+              placeholder="Search by title…"
               defaultValue={search}
               maxLength={200}
               className="h-8 w-44 text-xs"
             />
-            <Button
-              type="submit"
-              variant="outline"
-              size="icon-sm"
-              aria-label="Search"
-            >
+            <Button type="submit" variant="outline" size="icon-sm" aria-label="Search">
               <Search size={14} aria-hidden="true" />
             </Button>
           </form>
         </div>
         {query.isPending ? (
-          <Loading>Loading datasets...</Loading>
+          <Loading>Loading datasets…</Loading>
         ) : query.error ? (
-          <div className="p-5">
-            <ErrorMessage error={query.error} />
-            <Button
-              variant="outline"
-              className="mt-4"
-              onClick={() => void query.refetch()}
-            >
-              Retry
-            </Button>
-          </div>
+          <RetryError query={query} />
         ) : data && data.items.length > 0 ? (
           <div className="table-scroll">
-            <table className="dataset-table">
+            <table className="dataset-table library-table">
               <caption className="sr-only">Saved datasets</caption>
               <thead>
                 <tr>
@@ -103,42 +88,21 @@ export function DatasetLibrary({
                         search={{ page: 1 }}
                         className="dataset-name"
                       >
-                        <FileSpreadsheet
-                          size={19}
-                          className="text-primary"
-                          aria-hidden="true"
-                        />
-                        <span>
-                          {dataset.title}
-                          <span className="filename">
-                            {dataset.version.filename}
-                          </span>
-                        </span>
+                        <FileSpreadsheet size={19} className="text-primary" aria-hidden="true" />
+                        <span className="line-clamp-2">{datasetName(dataset)}</span>
                         <ArrowUpRight
                           size={14}
-                          className="ml-4 text-muted-foreground"
+                          className="ml-4 text-muted-foreground max-sm:hidden"
                           aria-hidden="true"
                         />
                       </Link>
                     </td>
-                    <td className="mono-number">
-                      {dataset.version.row_count.toLocaleString()}
-                    </td>
-                    <td className="mono-number">
-                      {dataset.version.columns.length}
-                    </td>
+                    <td className="tabular-nums">{dataset.version.row_count.toLocaleString()}</td>
+                    <td className="tabular-nums">{dataset.version.columns.length}</td>
                     <td>{fileSize(dataset.version.size_bytes)}</td>
+                    <td>{savedDate.format(new Date(dataset.created_at))}</td>
                     <td>
-                      {new Intl.DateTimeFormat("en", {
-                        month: "short",
-                        day: "2-digit",
-                        year: "numeric",
-                      }).format(new Date(dataset.created_at))}
-                    </td>
-                    <td>
-                      <span className="tag">
-                        v{dataset.version.number} / saved
-                      </span>
+                      <span className="tag">v{dataset.version.number} / saved</span>
                     </td>
                   </tr>
                 ))}
@@ -146,8 +110,8 @@ export function DatasetLibrary({
             </table>
           </div>
         ) : (
-          <div className="empty">
-            <div className="empty-icon">
+          <div className="library-empty">
+            <div className="library-empty-icon">
               <FileSpreadsheet size={25} aria-hidden="true" />
             </div>
             <h2>
@@ -169,19 +133,9 @@ export function DatasetLibrary({
             )}
           </div>
         )}
-        {data ? (
-          <div className="table-footer">
-            <span>Page {data.page}</span>
-            <div className="flex gap-2">
-              <DatasetPageButtons
-                page={data.page}
-                hasNext={data.has_next}
-                name="dataset"
-                onPage={go}
-              />
-            </div>
-          </div>
-        ) : null}
+        {data && (
+          <DatasetPaging page={data.page} hasNext={data.has_next} name="dataset" onPage={go} />
+        )}
       </section>
     </>
   );

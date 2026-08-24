@@ -1,0 +1,113 @@
+.library-empty {
+  padding: 60px 24px 64px;
+  text-align: center;
+}
+.library-empty-icon {
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 24px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed #526143;
+  color: var(--primary);
+}
+.library-empty h2 {
+  font-size: 17px;
+  font-weight: 500;
+  margin-bottom: 10px;
+}
+.library-empty p {
+  max-width: 360px;
+  margin: 0 auto 24px;
+}
+.dataset-name {
+  color: var(--foreground);
+  text-decoration: none;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 14px;
+}
+.dataset-name span {
+  min-width: 14ch;
+  max-width: 42ch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dataset-name svg {
+  flex-shrink: 0;
+}
+.dataset-name:hover {
+  color: var(--primary);
+}
+.table-footer {
+  border-top: 1px solid var(--border);
+  padding: 13px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+}
+.upload-zone {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  border: 1px dashed #536344;
+  background: #1b2315;
+  padding: 30px 18px;
+  color: var(--primary);
+  text-align: center;
+}
+.preview-table th,
+.preview-table td {
+  padding: 13px 20px;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.preview-table td:first-child,
+.preview-table th:first-child {
+  color: #849373;
+  font-size: 10px;
+  background: #181e12;
+  width: 55px;
+}
+.detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 28px;
+  padding: 18px 22px;
+  border: 1px solid var(--border);
+  margin-bottom: 26px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.detail-meta strong {
+  color: var(--foreground);
+  font-weight: 400;
+}
+@media (max-width: 900px) {
+  .library-table :is(th, td) {
+    padding: 14px 9px;
+  }
+  .library-table :is(th, td):last-child {
+    display: none;
+  }
+}
+@media (width < 640px) {
+  .library-table :is(th, td):nth-child(n + 4) {
+    display: none;
+  }
+  .dataset-name {
+    gap: 8px;
+    font-size: 13px;
+  }
+  .dataset-name span {
+    min-width: 11ch;
+  }
+  .table-footer {
+    flex-wrap: wrap;
+  }
+}

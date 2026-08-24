@@ -1,599 +1,442 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ErrorMessage } from "@/components/feedback";
+import { RetryError } from "@/components/feedback";
+import { IdentityDetails } from "@/components/identity-details";
 import { Button } from "@/components/ui/button";
-import { api, client } from "@/lib/api/client";
-import type { paths } from "@/lib/api/schema";
-import { CodingInspector, codingStatus, useRunCoding } from "./coding";
-import { MethodParameters } from "./parameters";
+import { api } from "@/lib/api/client";
+import type { components } from "@/lib/api/schema";
+import { CodingInspector } from "./coding";
+import { Definitions, MethodParameters, StepDetails } from "./details";
+import { EvidenceLink } from "./evidence";
+import { runRoute } from "./runs";
 
-const route = "/datasets/$datasetId/analysis-runs/$versionId" as const;
-const currentDesign = "/api/analysis-runs/{run_id}/design" as const;
-const savedDesign =
-  "/api/analysis-runs/{run_id}/design/policies/{revision}" as const;
-type Design =
-  paths[typeof currentDesign]["get"]["responses"][200]["content"]["application/json"];
-type Policy = NonNullable<Design["policy"]>;
+type Design = components["schemas"]["DesignView"];
+type Policy = components["schemas"]["PolicyRecord"];
 type Science = Policy["scientific_policy"];
-type Claim = Science["claims"][number];
-type Result = Science["results"][number];
-type Disposition = NonNullable<Design["disposition"]>;
-export type InspectorSection = "overview" | "policy" | "coding" | "evidence" | "events";
-type Location = {
-  datasetId: string;
-  versionId: string;
-  conversation?: string;
-  runId: string;
-  policyRevision?: number;
-  section: InspectorSection;
-};
+export type DesignSection = "overview" | "policy" | "coding";
 
-const stages: Record<Design["state"], string> = {
-  evidence_only: "Evidence ready",
-  queued: "Design queued",
-  designing: "Reviewing study context",
-  policy_accepted: "Policy accepted",
-  disposition: "Design disposition",
-};
-
-const dispositions: Record<Disposition["kind"], string> = {
+const dispositions: Record<components["schemas"]["DesignDisposition"]["kind"], string> = {
   scientific_limitation: "Scientific limitation",
   operational_incomplete: "Design incomplete",
   operational_failure: "Design failed",
   data_feasibility_failure: "Data cannot support this design",
 };
 
-const claimBasis: Record<Claim["basis"], string> = {
-  supplied_fact: "Supplied fact",
-  interpretation: "Interpretation",
-  conditional_assumption: "Conditional assumption",
-  probe_observation: "Probe observation",
-};
-
-function EvidenceLinks({
-  location,
-  keys,
-}: {
-  location: Location;
-  keys: string[];
-}) {
-  if (!keys.length) return null;
+function EvidenceLinks({ keys }: { keys?: string[] }) {
+  if (!keys?.length) return null;
   return (
     <ul className="space-y-1" aria-label="Frozen evidence references">
       {keys.map((key) => (
         <li key={key}>
-          <Link
-            className="break-all text-xs text-primary underline underline-offset-2"
-            to={route}
-            params={{
-              datasetId: location.datasetId,
-              versionId: location.versionId,
-            }}
-            search={{
-              conversation: location.conversation,
-              run: location.runId,
-              policyRevision: location.policyRevision,
-              section: "evidence",
-              evidence: key,
-            }}
-            hash="run-frozen-evidence"
-            translate="no"
-          >
-            {key}
-          </Link>
+          <EvidenceLink evidence={key}>{key}</EvidenceLink>
         </li>
       ))}
     </ul>
   );
 }
 
-function RunJournal({ runId, refresh }: { runId: string; refresh: string }) {
-  const [after, setAfter] = useState(0);
-  const journal = useQuery({
-    queryKey: ["design-run-events", runId, after, refresh],
-    queryFn: async ({ signal }) => {
-      const { data, error } = await client.GET(
-        "/api/analysis-runs/{run_id}/events",
-        {
-          params: { path: { run_id: runId }, query: { after } },
-          signal,
-        },
-      );
-      if (error) throw error;
-      return data ?? [];
+const firstPage = { after: 0, offset: 0 };
+const batchSize = 32;
+const pageSize = 8;
+
+export function RunJournal({ runId }: { runId: string }) {
+  const [{ after, offset }, setPage] = useState(firstPage);
+  const journal = api.useQuery(
+    "get",
+    "/api/analysis-runs/{run_id}/events",
+    { params: { path: { run_id: runId }, query: { after } } },
+    // A full batch in the append-only journal never changes. Only refresh the tail.
+    {
+      staleTime: ({ state }) => (state.data?.length === batchSize ? "static" : 0),
     },
-  });
-  const pageSize = 8;
-  const events = journal.data?.slice(0, pageSize) ?? [];
-  const latest = events.at(-1);
+  );
+  const batch = journal.data ?? [];
+  const end = offset + pageSize;
+  const last = batch.at(-1);
+  const next =
+    end < batch.length
+      ? { after, offset: end }
+      : last && batch.length === batchSize
+        ? { after: last.sequence, offset: 0 }
+        : null;
   return (
     <section className="min-w-0 space-y-3" aria-label="Run events">
       <h3 className="font-semibold">Run Events</h3>
-      {journal.isPending ? <p role="status">Loading events…</p> : null}
-      {journal.error ? <ErrorMessage error={journal.error} /> : null}
-      {events.length > 0 ? (
-        <ol className="mt-2 space-y-2">
-          {events.map((event) => (
-            <li key={event.sequence} className="break-words text-sm">
-              <span className="mr-2 tabular-nums text-muted-foreground">
-                {event.sequence}
-              </span>{" "}
-              <span>{event.summary}</span>
-            </li>
-          ))}
-        </ol>
-      ) : null}
-      {journal.data?.length === 0 ? (
-        <p>No events after this position.</p>
-      ) : null}
+      {journal.isPending && <p role="status">Loading events…</p>}
+      {journal.error && <RetryError query={journal} />}
+      <ol className="space-y-2 break-words text-sm" aria-live="polite">
+        {batch.slice(offset, end).map(({ sequence, summary }) => (
+          <li key={sequence}>
+            <span className="mr-2 tabular-nums text-muted-foreground">{sequence}</span> {summary}
+          </li>
+        ))}
+      </ol>
+      {journal.data?.length === 0 && <p>No events after this position.</p>}
       <div className="flex gap-2">
-        {after ? (
-          <Button variant="ghost" size="sm" onClick={() => setAfter(0)}>
+        {(after > 0 || offset > 0) && (
+          <Button variant="ghost" size="sm" onClick={() => setPage(firstPage)}>
             First Events
           </Button>
-        ) : null}
-        {latest && (journal.data?.length ?? 0) > pageSize ? (
-          <Button variant="outline" size="sm" onClick={() => setAfter(latest.sequence)}>
+        )}
+        {next && (
+          <Button variant="outline" size="sm" onClick={() => setPage(next)}>
             Next Events
           </Button>
-        ) : null}
+        )}
       </div>
     </section>
   );
 }
 
-function RevisionLinks({
-  design,
-  location,
-}: {
-  design: Design;
-  location: Location;
-}) {
-  if (!design.history.length) return null;
+function RevisionLinks({ history, selected }: { history: Design["history"]; selected?: number }) {
+  if (history.every(({ revision }) => revision === selected)) return null;
   return (
-    <nav
-      aria-label="Policy revisions"
-      className="flex flex-wrap items-center gap-3 text-sm"
-    >
-      {design.history.map((item) => (
+    <nav aria-label="Policy revisions" className="flex flex-wrap items-center gap-3 text-sm">
+      {history.map(({ revision, is_current }) => (
         <Link
-          key={item.revision}
-          to={route}
-          params={{
-            datasetId: location.datasetId,
-            versionId: location.versionId,
-          }}
-          search={{
-            conversation: location.conversation,
-            run: location.runId,
+          key={revision}
+          from={runRoute}
+          to="."
+          search={(search) => ({
+            ...search,
             section: "policy",
-            policyRevision: item.is_current ? undefined : item.revision,
-          }}
-          aria-current={
-            (location.policyRevision ?? design.policy?.revision) ===
-            item.revision
-              ? "page"
-              : undefined
-          }
+            policyRevision: is_current ? undefined : revision,
+          })}
+          aria-current={selected === revision ? "page" : undefined}
           className="rounded border px-2 py-1 text-primary hover:bg-secondary"
         >
-          Revision {item.revision}
-          {item.is_current ? " (current)" : ""}
+          Revision {revision}
+          {is_current && " (current)"}
         </Link>
       ))}
     </nav>
   );
 }
 
-function EffectPolicy({
-  effect,
-  study,
-}: {
-  effect: Science["effects"][number];
-  study: Science;
-}) {
-  const primary = study.steps.find((step) => step.id === effect.primary_step);
+function EffectPolicy({ effect, study }: { effect: Science["effects"][number]; study: Science }) {
+  const method = study.steps.find((step) => step.id === effect.primary_step)?.method;
+  const results = study.results.filter((result) => effect.result_ids.includes(result.id));
   return (
-    <article className="space-y-2 rounded border p-3 break-words">
-      <p className="font-medium">{effect.outcome}</p>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">Population</dt>
-        <dd>{effect.target_population}</dd>
-        <dt className="text-muted-foreground">Intervention</dt>
-        <dd>{effect.intervention}</dd>
-        <dt className="text-muted-foreground">Comparison</dt>
-        <dd>{effect.comparator}</dd>
-        <dt className="text-muted-foreground">Horizon</dt>
-        <dd>{effect.horizon}</dd>
-        <dt className="text-muted-foreground">Weighting</dt>
-        <dd>{effect.weighting}</dd>
-      </dl>
-      {primary ? (
-        <>
-          <p className="text-sm">{primary.method.definition}</p>
-          <code
-            className="text-xs text-muted-foreground break-all"
-            translate="no"
-          >
-            {primary.method.id} · v{primary.method.version}
-          </code>
-        </>
-      ) : null}
-      <ul className="space-y-2 text-sm">
-        {study.results
-          .filter((result) => effect.result_ids.includes(result.id))
-          .map((result) => (
-            <li key={result.id}>
+    <article className="space-y-2 rounded border p-3">
+      <h4 className="text-base font-medium">{effect.outcome}</h4>
+      <Definitions
+        values={{
+          Population: effect.target_population,
+          Intervention: effect.intervention,
+          Comparison: effect.comparator,
+          Horizon: effect.horizon,
+          Weighting: effect.weighting,
+          Method: method?.definition,
+          Version: method && (
+            <code translate="no">
+              {method.id} · v{method.version}
+            </code>
+          ),
+        }}
+      />
+      <ul className="space-y-2">
+        {results.map((result) => {
+          const { inference, dimensions, coverage } = result;
+          return (
+            <li key={result.id} className="space-y-1">
               <p>{result.inference_meaning}</p>
-              {result.inference ? <InferenceDetails inference={result.inference} /> : null}
-              {result.dimensions?.length ? (
-                <p className="text-muted-foreground">
-                  {result.dimensions
-                    .map((dimension) => dimension.indices.join(", "))
-                    .join(" · ")}
-                  {result.coverage === "joint"
-                    ? " · Joint coverage"
-                    : result.coverage === "marginal"
-                      ? " · Marginal coverage"
-                      : ""}
-                </p>
-              ) : null}
-              {result.joint_coverage_rule ? (
-                <p className="text-muted-foreground">
-                  {result.joint_coverage_rule}
-                </p>
-              ) : null}
+              <Definitions
+                values={{
+                  Procedure: inference?.procedure,
+                  Uncertainty: inference?.uncertainty,
+                  "Reference distribution": inference?.reference_distribution,
+                  "Null hypothesis": inference?.null_hypothesis,
+                  "Test direction": inference?.tails?.replaceAll("_", " "),
+                  "Confidence level": inference?.confidence_level,
+                  Indices: dimensions?.map((d) => d.indices.join(", ")).join(" · "),
+                  "Interval coverage": coverage === "none" ? undefined : coverage,
+                  "Joint coverage rule": result.joint_coverage_rule,
+                }}
+              />
             </li>
-          ))}
+          );
+        })}
       </ul>
     </article>
   );
 }
 
-function InferenceDetails({ inference }: { inference: NonNullable<Result["inference"]> }) {
-  const details = [
-    ["Procedure", inference.procedure],
-    ["Uncertainty", inference.uncertainty],
-    ["Reference distribution", inference.reference_distribution],
-    ["Null hypothesis", inference.null_hypothesis],
-    ["Test direction", inference.tails?.replaceAll("_", " ")],
-    ["Confidence level", inference.confidence_level],
-  ];
+function Cohort({ study }: { study: Science }) {
+  const { data, claims, checks, steps } = study;
+  const { anchored_window: anchor, units } = data;
+  const check = anchor && checks.find(({ id }) => id === anchor.check_id);
+  const step = check && steps.find(({ id }) => id === check.step_id);
+  const parameters =
+    anchor &&
+    step?.method.parameters?.filter(
+      ({ name }) => name === anchor.labels_parameter || name === anchor.roster_period_parameter,
+    );
   return (
-    <dl className="mt-2 grid gap-x-3 gap-y-1 text-xs sm:grid-cols-[auto_minmax(0,1fr)]">
-      {details.map(([name, value]) => value ? (
-        <div key={name} className="sm:contents">
-          <dt className="text-muted-foreground">{name}</dt>
-          <dd className="break-words">{value}</dd>
-        </div>
-      ) : null)}
-    </dl>
+    <details className="space-y-3 rounded border p-3">
+      <summary className="cursor-pointer text-base font-medium">Cohort and Evidence</summary>
+      <Definitions
+        values={{
+          Eligibility: data.eligible_records,
+          "Time window": data.time_window,
+          Missingness: data.missingness,
+          "Assignment unit": units.assignment,
+          "Observation unit": units.observation,
+          "Analysis unit": units.analysis,
+          "Inference unit": units.inference,
+        }}
+      />
+      <ul className="space-y-2" aria-label="Bound columns">
+        {data.bindings.map(({ id, column_id, meaning }) => (
+          <li key={id} title={column_id}>
+            <EvidenceLink evidence={`columns.${column_id}.identity`}>{meaning}</EvidenceLink>
+          </li>
+        ))}
+      </ul>
+      <ul className="space-y-3">
+        {claims.map((claim) => (
+          <li key={claim.id} className="space-y-1">
+            <p className="text-xs text-muted-foreground first-letter:uppercase">
+              {claim.basis.replaceAll("_", " ")}
+            </p>
+            <p>{claim.statement}</p>
+            <EvidenceLinks keys={claim.evidence_keys} />
+            {anchor?.claim_id === claim.id && (
+              <>
+                <p>
+                  Timing anchor · Coverage check <code translate="no">{anchor.check_id}</code>
+                </p>
+                <MethodParameters parameters={parameters ?? []} />
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
-function PolicyPanel({
-  policy,
-  location,
-}: {
-  policy: Policy;
-  location: Location;
-}) {
-  const study = policy.scientific_policy;
-  const window = study.data.anchored_window;
-  const timingClaim = study.claims.find((claim) => claim.id === window?.claim_id);
-  const coverageCheck = study.checks.find((check) => check.id === window?.check_id);
-  const coverageStep = study.steps.find((step) => step.id === coverageCheck?.step_id);
-  const windowParameters = coverageStep?.method.parameters?.filter(
-    (parameter) => parameter.name === window?.labels_parameter || parameter.name === window?.roster_period_parameter,
-  ) ?? [];
+function PolicyPanel({ policy }: { policy: Policy | null }) {
+  if (!policy) return <p className="subtext">No accepted policy for this run.</p>;
+  const { scientific_policy: study, material_review: review = [] } = policy;
   return (
     <section
-      className="min-w-0 space-y-3"
+      className="min-w-0 space-y-3 break-words text-sm"
       aria-label="Accepted Experiment Policy"
     >
-      <h3 className="font-semibold">
-        Experiment Policy Revision {policy.revision}
-      </h3>
-      <details className="text-xs text-muted-foreground">
-        <summary className="cursor-pointer">Policy Digest</summary>
-        <code className="block break-all" translate="no">{policy.digest}</code>
-      </details>
-      <div className="space-y-2">
-        {study.effects.map((effect) => (
-          <EffectPolicy key={effect.id} effect={effect} study={study} />
-        ))}
-      </div>
+      <h3 className="text-base font-semibold">Experiment Policy Revision {policy.revision}</h3>
+      <IdentityDetails summary="Policy Digest" values={[["SHA-256", policy.digest]]} />
+      {study.effects.map((effect) => (
+        <EffectPolicy key={effect.id} effect={effect} study={study} />
+      ))}
       <details className="space-y-3 rounded border p-3">
-        <summary className="cursor-pointer font-medium">Analysis Steps</summary>
-        <ol className="space-y-3 text-sm">
+        <summary className="cursor-pointer text-base font-medium">Analysis Steps</summary>
+        <ol className="space-y-3">
           {study.steps.map((step) => (
-            <li key={step.id} className="space-y-1 break-words">
-              <p className="font-medium">
-                <code className="break-all" translate="no">
-                  {step.id}
-                </code>
-              </p>
-              <p>{step.method.definition}</p>
-              <p>
-                <span className="text-muted-foreground">Inputs</span>{" "}
-                {step.inputs.map((input) => input.reference).join(", ")}
-              </p>
-              <p>
-                <span className="text-muted-foreground">Outputs</span>{" "}
-                {step.outputs.map((output) => output.meaning).join(", ")}
-              </p>
+            <li key={step.id} className="space-y-1">
+              <StepDetails step={step} />
               <details className="space-y-2">
                 <summary className="cursor-pointer text-primary">Method Requirements</summary>
                 <MethodParameters parameters={step.method.parameters ?? []} />
-                <dl className="space-y-2">
-                  <div>
-                    <dt className="text-muted-foreground">Admissible inputs</dt>
-                    <dd>{step.method.admissible_inputs}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Selection rule</dt>
-                    <dd>{step.method.selection_rule}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Correctness</dt>
-                    <dd>{step.method.correctness}</dd>
-                  </div>
-                </dl>
+                <Definitions
+                  values={{
+                    "Admissible inputs": step.method.admissible_inputs,
+                    "Selection rule": step.method.selection_rule,
+                    Correctness: step.method.correctness,
+                  }}
+                />
               </details>
             </li>
           ))}
         </ol>
       </details>
-      <details className="space-y-3 rounded border p-3">
-        <summary className="cursor-pointer font-medium">
-          Cohort and Evidence
-        </summary>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 break-words text-sm">
-          <dt className="text-muted-foreground">Eligibility</dt>
-          <dd>{study.data.eligible_records}</dd>
-          <dt className="text-muted-foreground">Time window</dt>
-          <dd>{study.data.time_window}</dd>
-          {window && timingClaim ? (
-            <>
-              <dt className="text-muted-foreground">Timing anchor</dt>
-              <dd className="space-y-1 min-w-0">
-                <p>{timingClaim.statement}</p>
-                <EvidenceLinks location={location} keys={timingClaim.evidence_keys ?? []} />
-              </dd>
-              <dt className="text-muted-foreground">Coverage check</dt>
-              <dd className="min-w-0 space-y-1">
-                <code className="break-all" translate="no">{window.check_id}</code>
-                <MethodParameters parameters={windowParameters} />
-              </dd>
-            </>
-          ) : null}
-          <dt className="text-muted-foreground">Missingness</dt>
-          <dd>{study.data.missingness}</dd>
-          <dt className="text-muted-foreground">Assignment unit</dt>
-          <dd>{study.data.units.assignment}</dd>
-          <dt className="text-muted-foreground">Observation unit</dt>
-          <dd>{study.data.units.observation}</dd>
-          <dt className="text-muted-foreground">Analysis unit</dt>
-          <dd>{study.data.units.analysis}</dd>
-          <dt className="text-muted-foreground">Inference unit</dt>
-          <dd>{study.data.units.inference}</dd>
-        </dl>
-        <ul className="space-y-2 text-sm" aria-label="Bound columns">
-          {study.data.bindings.map((binding) => (
-            <li key={binding.id} className="break-words">
-              <span>{binding.meaning}</span>{" "}
-              <Link
-                className="break-all text-xs text-primary underline underline-offset-2"
-                to={route}
-                params={{
-                  datasetId: location.datasetId,
-                  versionId: location.versionId,
-                }}
-                search={{
-                  conversation: location.conversation,
-                  run: location.runId,
-                  policyRevision: location.policyRevision,
-                  section: "evidence",
-                  evidence: `columns.${binding.column_id}.identity`,
-                }}
-                hash="run-frozen-evidence"
-                translate="no"
-              >
-                {binding.column_id}
-              </Link>
-            </li>
-          ))}
-        </ul>
-        <ul className="space-y-3">
-          {study.claims.map((claim) => (
-            <li key={claim.id} className="space-y-1 break-words">
-              <p className="text-xs text-muted-foreground">
-                {claimBasis[claim.basis]}
-              </p>
-              <p className="text-sm">{claim.statement}</p>
-              <EvidenceLinks
-                location={location}
-                keys={claim.evidence_keys ?? []}
-              />
-            </li>
-          ))}
-        </ul>
-      </details>
-      {policy.material_review?.length ? (
+      <Cohort study={study} />
+      {review.length > 0 && (
         <details className="space-y-3 rounded border p-3">
-          <summary className="cursor-pointer font-medium">Independent Design Review</summary>
+          <summary className="cursor-pointer text-base font-medium">
+            Independent Design Review
+          </summary>
           <ul className="space-y-3">
-            {policy.material_review.map((item) => (
-              <li key={`${item.kind}:${item.id}`} className="min-w-0 space-y-1 break-words text-sm">
+            {review.map(({ kind, id, status, rationale, claim_ids = [], evidence_keys }) => (
+              <li key={`${kind}:${id}`} className="space-y-1">
                 <p className="text-xs text-muted-foreground">
-                  <code className="break-all" translate="no">{item.id}</code>
-                  {" · "}<span className="capitalize">{item.kind}</span>
-                  {" · "}<span className="capitalize">{item.status}</span>
+                  <code translate="no">{id}</code> · {kind} · {status}
                 </p>
-                <p>{item.rationale}</p>
-                {item.claim_ids?.length ? (
+                <p>{rationale}</p>
+                {claim_ids.length > 0 && (
                   <p className="text-xs text-muted-foreground">
-                    Policy claims{" "}
-                    <code className="break-all" translate="no">{item.claim_ids.join(", ")}</code>
+                    Policy claims <code translate="no">{claim_ids.join(", ")}</code>
                   </p>
-                ) : null}
-                <EvidenceLinks location={location} keys={item.evidence_keys ?? []} />
+                )}
+                <EvidenceLinks keys={evidence_keys} />
               </li>
             ))}
           </ul>
         </details>
-      ) : null}
-      {study.checks.length ? (
+      )}
+      {study.checks.length > 0 && (
         <details className="space-y-3 rounded border p-3">
-          <summary className="cursor-pointer font-medium">Checks</summary>
+          <summary className="cursor-pointer text-base font-medium">Checks</summary>
           <ul className="space-y-4">
             {study.checks.map((check) => (
-              <li key={check.id} className="space-y-1 break-words text-sm">
-                <p className="font-medium">{check.purpose}</p>
-                {check.required ? (
-                  <p className="text-xs text-muted-foreground">Required</p>
-                ) : null}
-                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-                  <dt className="text-muted-foreground">If it fails</dt>
-                  <dd>{check.on_failure}</dd>
-                  <dt className="text-muted-foreground">If missing</dt>
-                  <dd>{check.on_missing}</dd>
-                  <dt className="text-muted-foreground">If inconclusive</dt>
-                  <dd>{check.on_inconclusive}</dd>
-                </dl>
+              <li key={check.id} className="space-y-1">
+                <p className="font-medium">
+                  {check.purpose}
+                  {check.required && " · Required"}
+                </p>
+                <Definitions
+                  values={{
+                    ...(check.partial_release
+                      ? {
+                          "Withhold only": check.partial_release.withhold.join(", "),
+                          "Why others stand alone": check.partial_release.justification,
+                        }
+                      : {}),
+                    "If it fails": check.on_failure,
+                    "If missing": check.on_missing,
+                    "If inconclusive": check.on_inconclusive,
+                  }}
+                />
               </li>
             ))}
           </ul>
         </details>
-      ) : null}
+      )}
     </section>
   );
 }
 
-export function DesignInspector(location: Location & { executionState?: string }) {
-  const design = api.useQuery(
-    "get",
-    currentDesign,
-    {
-      params: { path: { run_id: location.runId } },
-    },
-    {
-      refetchInterval: (query) => {
-        const current = query.state.data;
-        const pending = current?.state === "queued" || current?.state === "designing";
-        return pending ? 1500 : false;
-      },
-    },
+function SavedPolicy({ runId, revision }: { runId: string; revision: number }) {
+  const saved = api.useQuery("get", "/api/analysis-runs/{run_id}/design/policies/{revision}", {
+    params: { path: { run_id: runId, revision } },
+  });
+  if (saved.isPending) return <p role="status">Loading saved policy…</p>;
+  if (saved.error || !saved.data) return <RetryError query={saved} />;
+  return (
+    <>
+      <p className="subtext">Historical policy revision</p>
+      <PolicyPanel policy={saved.data.policy} />
+    </>
   );
-  const selectedRevision = location.policyRevision;
-  const revisions = design.data?.history;
-  const isHistorical =
-    selectedRevision !== undefined &&
-    selectedRevision !== design.data?.policy?.revision;
-  const saved = api.useQuery(
-    "get",
-    savedDesign,
-    {
-      params: {
-        path: { run_id: location.runId, revision: selectedRevision ?? 1 },
-      },
-    },
-    { enabled: Boolean(location.section === "policy" && revisions && isHistorical) },
-  );
-  const policyAccepted = design.data?.state === "policy_accepted";
-  const policyDigest = policyAccepted ? design.data?.policy?.digest : undefined;
-  const coding = useRunCoding(
-    location.runId,
-    policyDigest,
-    location.section === "coding" || location.section === "overview" || location.section === "events",
-  );
-  const currentCoding = coding.data?.policy_digest === policyDigest ? coding.data : undefined;
+}
 
-  if (location.section === "evidence") return null;
+export function DesignInspector({
+  runId,
+  section,
+  policyRevision,
+}: {
+  runId: string;
+  section: DesignSection;
+  policyRevision?: number;
+}) {
+  const design = api.useQuery("get", "/api/analysis-runs/{run_id}/design", {
+    params: { path: { run_id: runId } },
+  });
   if (design.isPending) return <p role="status">Loading Design…</p>;
-  if (design.error && !design.data) {
-    return (
-      <div className="space-y-2">
-        <ErrorMessage error={design.error} />
-        <Button variant="outline" onClick={() => void design.refetch()}>
-          Retry Loading Design
-        </Button>
-      </div>
-    );
-  }
-  const current = design.data;
-  if (!current) return null;
-  if (location.section === "coding") {
-    return <CodingInspector query={coding} policyDigest={policyDigest} />;
-  }
-  if (location.section === "events") {
-    return (
-      <RunJournal
-        runId={location.runId}
-        refresh={[
-          current.state,
-          current.coverage.reviewed,
-          current.policy?.revision,
-          currentCoding?.state,
-          currentCoding?.candidate?.id,
-          location.executionState,
-        ].join(":")}
-      />
-    );
-  }
-  if (location.section === "policy") {
-    const policy = isHistorical ? saved.data?.policy : current.policy;
+  if (!design.data) return <RetryError query={design} label="Retry Design" />;
+  const { policy, disposition, history } = design.data;
+  if (section === "coding") return <CodingInspector runId={runId} policyDigest={policy?.digest} />;
+  if (section === "policy") {
     return (
       <section className="space-y-3" aria-label="Policy">
-        <RevisionLinks design={current} location={location} />
-        {isHistorical && saved.isPending ? <p role="status">Loading saved policy…</p> : null}
-        {isHistorical && saved.error ? <ErrorMessage error={saved.error} /> : null}
-        {isHistorical && saved.data ? (
-          <p className="text-sm text-muted-foreground">Historical policy revision</p>
-        ) : null}
-        {policy ? (
-          <PolicyPanel policy={policy} location={location} />
+        <RevisionLinks history={history} selected={policyRevision ?? policy?.revision} />
+        {policyRevision !== undefined && policyRevision !== policy?.revision ? (
+          <SavedPolicy runId={runId} revision={policyRevision} />
         ) : (
-          <p className="text-sm text-muted-foreground">No accepted policy for this run.</p>
+          <PolicyPanel policy={policy} />
         )}
       </section>
     );
   }
   return (
     <section className="min-w-0 space-y-3" aria-label="Design overview">
-      <div role="status" className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h3 className="font-semibold">
-            {current.disposition
-              ? dispositions[current.disposition.kind]
-              : stages[current.state]}
-          </h3>
-          {policyAccepted ? (
-            <p className="text-sm text-primary">{codingStatus(currentCoding)}</p>
-          ) : null}
-        </div>
-        {current.state === "evidence_only" ? null : (
-          <p className="text-sm text-muted-foreground tabular-nums">
-            {current.coverage.reviewed} of {current.coverage.total} columns
-            reviewed
-          </p>
-        )}
-      </div>
-      {current.disposition ? (
-        <div className="space-y-2 rounded border p-3">
-          <p className="whitespace-pre-wrap break-words">
-            {current.disposition.reason}
-          </p>
-          <EvidenceLinks
-            location={location}
-            keys={current.disposition.evidence_keys ?? []}
+      {!!design.data.decisions?.length && (
+        <details className="rounded border p-3">
+          <summary className="cursor-pointer">
+            Saved decisions ({design.data.decisions.length})
+          </summary>
+          {design.data.decisions.map((item) => (
+            <div className="mt-3 break-words" key={item.id + "." + item.revision}>
+              <p className="font-medium">
+                {item.id.replaceAll("_", " ")} · r{item.revision}
+              </p>
+              <p>{item.statement}</p>
+              <EvidenceLinks keys={item.evidence_keys} />
+            </div>
+          ))}
+        </details>
+      )}
+      {design.data.objections?.map((item, index) => (
+        <details key={index} className="rounded border p-3">
+          <summary className="cursor-pointer">
+            Scientific objection · {item.decision_ids.join(", ")}
+          </summary>
+          <p>{item.explanation}</p>
+          <EvidenceLinks keys={[item.evidence_key]} />
+        </details>
+      ))}
+      {design.data.scientific_challenge && (
+        <details className="rounded border p-3">
+          <summary className="cursor-pointer">Independent scientific review</summary>
+          <p className="my-3">{design.data.scientific_challenge.summary}</p>
+          <Definitions
+            values={{
+              Identification: design.data.scientific_challenge.checks.identification,
+              Counterfactual: design.data.scientific_challenge.checks.counterfactual,
+              "Outcome model": design.data.scientific_challenge.checks.mean_structure,
+              Uncertainty: design.data.scientific_challenge.checks.inference_support,
+              Calculation: design.data.scientific_challenge.checks.numerical_contract,
+            }}
           />
+          {design.data.scientific_challenge.checks.scope_resolutions?.map((item) => (
+            <div key={item.effect_id + item.issue} className="mt-2 break-words">
+              <p className="font-medium">
+                {item.effect_id} · {item.issue.replaceAll("_", " ")}
+              </p>
+              <p>
+                {item.procedure} {item.justification}
+              </p>
+            </div>
+          ))}
+        </details>
+      )}
+      {design.data.coding_reviews?.map(({ review, draft_sha256 }, index) => (
+        <div key={draft_sha256 + index} className="space-y-2 rounded border p-3 break-words">
+          <h3 className="font-medium">
+            Coding review {index + 1} · {review.gaps?.length ? "Clarification needed" : "Passed"}
+          </h3>
+          <p>{review.summary}</p>
+          {!!review.selection_rules?.length && (
+            <details>
+              <summary className="cursor-pointer">Selection rules</summary>
+              {review.selection_rules.map((rule) => (
+                <p className="mt-2" key={rule.step_id}>
+                  <strong>{rule.step_id.replaceAll("_", " ")}</strong> · {rule.procedure}
+                </p>
+              ))}
+            </details>
+          )}
+          {review.gaps?.map((gap, i) => (
+            <div key={i}>
+              <p className="subtext">
+                {gap.decision_ids.join(", ")} · {gap.result_ids.join(", ")}
+              </p>
+              <p>
+                {gap.ambiguity} {gap.alternatives}
+              </p>
+            </div>
+          ))}
         </div>
-      ) : null}
-      {current.policy ? (
+      ))}
+      {disposition && (
+        <div className="space-y-2 rounded border p-3">
+          <h3 className="font-medium">{dispositions[disposition.kind]}</h3>
+          <p className="whitespace-pre-wrap break-words">{disposition.reason}</p>
+          <EvidenceLinks keys={disposition.evidence_keys} />
+        </div>
+      )}
+      {policy && (
         <ul className="divide-y rounded border px-3 text-sm" aria-label="Policy effects">
-          {current.policy.scientific_policy.effects.map((effect) => (
+          {policy.scientific_policy.effects.map((effect) => (
             <li key={effect.id} className="space-y-1 break-words py-2">
               <p className="font-medium">{effect.outcome}</p>
               <p className="line-clamp-2 text-muted-foreground sm:line-clamp-none">
@@ -602,7 +445,7 @@ export function DesignInspector(location: Location & { executionState?: string }
             </li>
           ))}
         </ul>
-      ) : null}
+      )}
     </section>
   );
 }

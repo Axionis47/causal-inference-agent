@@ -1,42 +1,33 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { label } from "./types";
-import type { Workspace } from "./types";
-
-const route = "/datasets/$datasetId/context/$versionId" as const;
+import { label, route } from "./types";
+import type { RevisionLocation, Workspace } from "./types";
 
 export function ContextNavigation({
-  datasetId,
-  versionId,
-  revision,
+  location,
   section,
   columns,
-  onNavigate,
 }: {
-  datasetId: string;
-  versionId: string;
-  revision: string;
+  location: RevisionLocation;
   section: string;
   columns: Workspace["columns"];
-  onNavigate: () => void;
 }) {
   const navigate = useNavigate();
+  const { revision } = location;
   const isColumn = section.startsWith("columns.");
-  const columnSection = isColumn
-    ? section
-    : columns[0] && `columns.${columns[0].column_id}`;
+  const columnSection = isColumn ? section : columns[0] && `columns.${columns[0].column_id}`;
   return (
     <>
       <nav className="context-nav" aria-label="Context sections">
         {["dataset", "columns", "concepts", "relationships"].map((key) => {
-          if (key === "columns" && !columnSection) return null;
-          const target = key === "columns" ? columnSection! : key;
+          const target = key === "columns" ? columnSection : key;
+          if (!target) return null;
           const active = key === "columns" ? isColumn : section === key;
           return (
             <Link
               key={key}
-              onClick={onNavigate}
+              resetScroll={false}
               to={route}
-              params={{ datasetId, versionId }}
+              params={location}
               search={{ revision, section: target }}
               className={active ? "active" : ""}
               aria-current={active ? "page" : undefined}
@@ -47,21 +38,21 @@ export function ContextNavigation({
         })}
       </nav>
       {isColumn && (
-        <div className="context-column-selector">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <label htmlFor="context-column" className="eyebrow">
             Column
           </label>
           <select
             id="context-column"
             name="column"
-            className="context-input"
+            className="context-input max-w-[480px] flex-[1_1_220px]"
             autoComplete="off"
             value={section}
             onChange={(event) => {
-              onNavigate();
               void navigate({
+                resetScroll: false,
                 to: route,
-                params: { datasetId, versionId },
+                params: location,
                 search: { revision, section: event.target.value },
               });
             }}
