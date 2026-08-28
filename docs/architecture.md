@@ -10,13 +10,13 @@ The [data model](data-model.md) defines durable records.
 
 ## Analysis Runs
 
-The **Analysis** tab reads the run list from `/api/analysis-runs`. Start Analysis binds the
-applied question, dataset version, and Context Pack to the Run. Design seals a
-reviewed scientific policy. Coding reopens its exact digest and generates Python
+The [launch control in Chat](../web/src/features/chat/analysis.tsx) reads the applied selection from `/api/analysis-runs`. The **Analysis** tab lists saved runs and opens their inspectors.
+Both views share [run queries and identity checks](../web/src/features/analysis-run/runs.ts). They verify the dataset, version and any selected conversation before displaying a run. Starting a run or applying a revision refreshes the run list for that conversation.
+
+Chat versions the question independently of the Context Pack. Start Analysis binds both revisions and the dataset version to the Run. Before the freeze, Coding reviews the scientific draft for missing implementation choices. Design can address one consolidated set of gaps and repeat scientific review. Coding then reopens the sealed policy by digest and generates Python
 against the pinned libraries. Independent synthetic checks run in the enforcing
 sandbox before an authorized Run can apply the verified program to its approved
-projection. The published result remains available to Chat by Run and artifact
-identity.
+projection. Required failures withhold the full answer unless the frozen policy explicitly isolates the affected results. Chat reopens the released measurements and any withholding reasons by Run and artifact identity.
 
 The Experiment Analysis domain lives in `backend/analysis_run`. Integration
 connects it to Dataset and Context read ports, durable Design and Coding
@@ -54,7 +54,9 @@ Chat uses LangGraph with PostgreSQL checkpoints. Design persists progress in its
 
 ## Component ownership
 
-The [HTTP assembly](../backend/integration/http.py) supplies adapters to feature routers. [Worker registrations](../backend/integration/worker.py) bind queue names to application operations. Authentication and ownership checks remain server-side.
+The [HTTP assembly](../backend/integration/http.py) supplies adapters to feature routers. [FastAPI](../backend/main.py) maps domain errors to HTTP responses. Authentication and ownership checks run on the server.
+
+[Worker registrations](../backend/integration/worker.py) bind queue names to application operations. [Job delivery](../backend/jobs.py) uses the caller's database transaction so a rollback removes both the job and its pending work. Chat and Context workers hold an [advisory lock](../backend/db.py) across checkpoint commits to prevent concurrent deliveries of the same operation.
 
 ## Dataset ports and adapters
 
@@ -65,8 +67,11 @@ repository and source store ports. Integration supplies the PostgreSQL adapter a
 Intake and preview share the strict UTF-8 CSV reader. Intake validates the complete file and stores its
 original bytes. Preview and download resolve the initial version and its private source key in one
 owner-scoped lookup, then verify the original bytes against the saved checksum.
-The permanent header link opens the Dataset library on desktop and mobile. The library owns search and
-paging through the URL and enables Next from the API's next-page flag. Preview renders a native table and
+The header links to the Dataset library and shows the selected dataset across workspace tabs.
+The library, breadcrumb and page headings derive the same display name from the saved title,
+falling back to the filename or save time for opaque names. Routing still uses dataset and version IDs.
+The library owns search and paging through the URL and enables Next from the API's next-page flag.
+Preview renders a native table and
 shares paging buttons with the library.
 
 Context, Chat, and Analysis consume the typed dataset port. Integration binds it to the request or worker
@@ -93,7 +98,9 @@ See [Context connections](component-contracts.md#context-connections) for the ca
 [ChatApplication](../backend/chat/application.py) owns the authenticated conversation operations.
 [PostgresChat](../backend/chat/postgres.py) implements the repository and worker journal. It owns record mapping, conversation locks, and the worker's per-turn advisory lock.
 [Chat integration](../backend/integration/chat.py) binds the repository, Datasets and Context ports, the Analysis discussion reader, and delivery and artifact adapters to the caller's session.
-Apply stages a Context revision and a Chat selection in one transaction. Analysis launch reads through [ConversationScopeReader](../backend/chat/ports.py) under the same conversation lock until its run and delivery are committed.
+Apply stages a Context revision and a Chat selection in one transaction.
+[ConversationAccess](../backend/chat/application.py) shares Chat's ownership check with Analysis through [ConversationScopeReader](../backend/chat/ports.py). It returns the conversation, dataset version and selected revision together.
+Start takes the conversation lock before looking up the submission. A new submission checks the preview fingerprint under that lock. A retry can wait for an active Apply, then reopens its original binding even if the selection changed.
 
 [ChatTurnProcessor](../backend/chat/worker.py) owns trace and checkpoint setup.
 The three [graph nodes](../backend/chat/graph.py) call the [Chat workflow](../backend/chat/workflow.py) with detached turn state and model, runner, and verified file interfaces.
@@ -105,17 +112,31 @@ See [Chat connections](component-contracts.md#chat-connections) for callers and 
 | Owner | Responsibility |
 | --- | --- |
 | [Launch application](../backend/analysis_run/application.py) | Verify the selection under lock, bind inputs and recover an identical submission |
-| [Evidence](../backend/analysis_run/evidence.py) | Page exact frozen records and preserve content hashes |
-| [Design](../backend/analysis_run/design.py) and [policy](../backend/analysis_run/policy.py) | Record design decisions, assess objections and validate the scientific contract |
+| [Evidence](../backend/analysis_run/evidence.py) | Page frozen records from the snapshot verified for this Design delivery and check source hashes |
+| [Design](../backend/analysis_run/design.py) | Record decisions, assess objections and submit a policy for validation |
+| [Policy](../backend/analysis_run/policy.py) | Define the scientific contract, field formats and canonical digest |
 | [Handoffs](../backend/analysis_run/handoffs.py) | Reopen the precise policy revision and check supporting evidence |
-| [Coding](../backend/integration/experiment_coding.py) | Author and independently verify a candidate against synthetic inputs |
+| [Coding](../backend/integration/experiment_coding.py) | Coordinate implementation, independent verification and repairs |
+| [Candidate verification](../backend/integration/experiment_program_candidate.py) | Bind source and driver to a plan and compare the implementation with an independent calculation on synthetic inputs |
 | [Live execution](../backend/integration/experiment_live.py) | Authorize the exact candidate, check revocation, record completion and publish one versioned artifact |
 | [Discussion](../backend/integration/experiment_discussion.py) | Supply the verified results bound to a conversation at message submission |
+
+[Binding checks](../backend/analysis_run/policy_bindings.py) resolve references to frozen records, row identities and time windows. [Structural validation](../backend/analysis_run/policy_validation.py) checks how steps, inputs and outputs fit together. [Scientific checks](../backend/analysis_run/policy_support.py) cover causal support, estimation and reporting.
+
+Design and Coding share a [typed model interface](../backend/analysis_run/model.py). The [worker](../backend/integration/worker.py) supplies the provider when it starts a Coding job. [Coding](../backend/analysis_run/coding_author.py) combines [instructions](../backend/analysis_run/coding_instructions.py) with [inputs built from the handoff](../backend/analysis_run/coding_inputs.py). Neither the implementation request nor the independent reference request contains study rows. The [verification runtime](../backend/integration/experiment_program_runtime.py) runs synthetic checks. Access to study rows requires [separate execution authority](experiment-live-results.md#execution-authority).
 
 ## Frontend boundaries
 
 [The router](../web/src/app/router.tsx) loads Chat and Analysis Runs independently. [Workspace navigation](../web/src/app/workspace-navigation.tsx) carries the selected conversation. TanStack Query owns server views. URLs identify saved runs, inspector sections and exact result versions. Forms own pending edits.
 
-The [Analysis workspace](../web/src/features/analysis-run/workspace.tsx) displays the current selection above the saved run. Each inspector read uses the saved run ID. A Chat citation opens that inspector. The [verified results view](../web/src/features/chat/verified-results.tsx) retrieves the exact published artifact within Chat.
+The [Chat workspace](../web/src/features/chat/workspace.tsx) shows the [conversation list and creation form](../web/src/features/chat/conversations.tsx) when the URL has no conversation. A saved conversation mounts the [transcript](../web/src/features/chat/transcript.tsx) and [composer](../web/src/features/chat/composer.tsx) together. The side panels can change without remounting either one. The transcript matches each exploratory artifact to its originating turn.
+
+The [artifact library](../web/src/features/chat/artifact-library.tsx) searches explorations in the bounded transcript and requests matching verified results by saved question. The composer owns the attachment selection. The worker reads conversation text separately from the selected evidence, so ordinary messages do not open any artifacts.
+
+The [side panel](../web/src/components/inspection-layout.tsx) defers the [Context Pack inspector](../web/src/features/context/pack-inspector.tsx) read until the panel opens in Chat. It keeps run progress mounted while the user inspects context. Chat reads the conversation's applied revision. [Analysis](../web/src/features/analysis-run/workspace.tsx) reads the selected run's frozen revision. The [verified results view](../web/src/features/chat/verified-results.tsx) retrieves the exact published artifact within Chat.
+
+Saving Context or applying a Chat proposal refreshes the [current workspace for that dataset version](../web/src/lib/api/client.ts). Frozen revisions keep their own cache entries. When a run publishes a result, the browser refreshes [all cached result pages for that conversation](../web/src/features/analysis-run/runs.ts) and leaves other conversations alone.
+
+The [browser subscription](../web/src/lib/api/progress.ts) listens for [committed progress](api-reference.md#progress-subscriptions). [Run progress](../web/src/features/analysis-run/progress.tsx) groups saved transitions into Design, Coding and execution timelines and refreshes inspector documents at stage transitions. The [server stream](../backend/progress.py) checks ownership on each read and releases its database session between reads. The worker keeps running independently.
 
 Run [dependency checks](../scripts/check_dependencies.py) and [frontend checks](../web/scripts/check-boundaries.mjs) when changing ownership. Update the [API reference](api-reference.md) and generated types when changing public contracts.

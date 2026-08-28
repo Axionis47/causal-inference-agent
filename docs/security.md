@@ -17,7 +17,7 @@ Sources: [authentication](../backend/auth.py), [HTTP boundary](../backend/main.p
 | Source text → Model | Instructions embedded in source content | Source-only prompts and typed proposal validation | Model interpretation remains fallible |
 | Model → Scientific records | Claims, references, code, explanations | Admission rules, gates, frozen prerequisites | Finite rules do not prove arbitrary scientific correctness |
 | Generated code → Host | Python and requested file access | Separate runner, network isolation, identity and syscall restrictions | Local controls are not the proposed cloud gVisor deployment |
-| Saved artifacts → Chat | Model-selected IDs and files | Owner checks and turn-bound catalogue hashes | Nonnumeric explanation still requires review |
+| Saved artifacts → Chat | User-selected files and published results | Conversation ownership, turn-specific references, checksums and revocation checks | Nonnumeric explanation still requires review |
 
 ## Accounts and sessions
 
@@ -101,6 +101,7 @@ Compose injects model and trace credentials into the worker.
 ## Scientific integrity boundaries
 
 Only the frozen context can supply source authority after analysis launch.
+A separate model call can see the candidate metadata it must classify, including passages ultimately withheld. Only admitted text reaches scientific decision makers. [Input review](experiment-design-handoff.md#what-reaches-design) can miss a disclosure or withhold legitimate wording. The independent restrictions on source access, pre-treatment diagnostics, policy freezing, sandbox execution and publication still apply regardless of its judgment.
 Model memory and later chat cannot add source facts.
 The accepted policy names conditional assumptions and freezes the effects, estimator, inference and check obligations before application. A passing synthetic check covers the tested inputs and outcomes. It cannot establish the truth of the assumptions or guarantee that the design identifies the effect.
 

@@ -7,8 +7,8 @@ It reads applied context through the Context component.
 It reads saved analyses through the Analysis artifact boundary.
 It cannot alter the frozen scientific records of an existing run.
 
-The [application](../backend/chat/application.py) implements the seven HTTP operations through its repository and verified file adapter.
-The [PostgreSQL adapter](../backend/chat/postgres.py) owns the four Chat tables, conversation locks, and the per-turn advisory lock.
+The [application](../backend/chat/application.py) implements the conversation operations through its repository and verified file adapter.
+The [PostgreSQL adapter](../backend/chat/postgres.py) owns the five Chat tables, conversation locks, and the per-turn advisory lock.
 Analysis listing and launch receive authorized dataset and Context bindings through [ConversationScopeReader](../backend/chat/ports.py).
 Integration binds the reader to the Analysis request transaction.
 See the [public API contracts](../backend/chat/contracts.py) and [Chat connections](component-contracts.md#chat-connections).
@@ -21,7 +21,7 @@ Creation and list responses show the initial revision. Reopening a conversation 
 An applied context selection can change the revision used by future turns. Existing turns retain their original inputs.
 Historical turns without a saved mode open as `chat`. A missing Context binding uses the initial conversation revision for reopening and worker execution. An explicitly null binding stays null.
 
-Each send request includes a submission ID, expected turn number, text, mode, and selected artifact IDs.
+Each send request includes a submission ID, expected turn number, text, mode, and the user's attachments. The **Artifact library** searches this conversation's explorations and published results. Searching or opening an item leaves the draft selection unchanged.
 A matching submission is checked before the expected turn number and returns the original turn.
 New submissions check turn order, the one-active-turn rule, the transcript cap, and artifact ownership under the conversation lock.
 The frozen inputs and queue delivery are committed together.
@@ -32,7 +32,9 @@ The frozen inputs and queue delivery are committed together.
 | `context` | Discussion and proposed keyed edits or an applied question | Only through Apply changes |
 
 A successful reply is not permission to apply its proposal automatically.
-Apply checks the turn's saved base and the current Context head before it commits a revision and selection together. Repeated Apply returns the saved selection. An applied question refers to reviewed facts in that exact revision.
+Apply locks the conversation and checks the exact question and Context revision captured by the turn. A question-only proposal appends a Chat question and reuses the pack, including an intentionally selected historical revision. A factual change also checks the pack head and appends a revision. A mixed proposal resolves its evidence on that revision in the same transaction. Retrying the same Apply leaves the selection unchanged.
+
+**Apply question** directly saves a new question with the displayed pack and expected previous question ID. The submission ID distinguishes a retry from a second edit. A conflict requires a refreshed selection. Each later turn captures the new task independently of the evidence.
 See [H05](component-contracts.md#h05-chat-proposal-to-applied-context).
 
 ## Workflow and recovery
@@ -41,9 +43,8 @@ Procrastinate delivers `chat.respond` on the `chat` queue with the turn ID and i
 [The worker](../backend/chat/worker.py) opens the LangGraph thread `chat:{turn_id}` and the turn's saved trace ID.
 PostgreSQL stores node progress and the journal separately. The [workflow](../backend/chat/workflow.py) runs `interpret`, `visualize`, and `respond` against detached records.
 
-The graph interprets the current request from a compact saved-analysis catalogue.
-It selects exact published run identities, then supplies only those frozen records to reply generation.
-Selected analyses and exploratory artifacts have separate identity namespaces.
+The graph receives conversational text and the attachments selected for this message. An unselected artifact contributes no files, metadata or computed evidence. A previous reply may mention a result in prose. Its citation identifiers stay out of model history.
+The model receives short references such as `artifact_1` and `a1`. The server resolves validated references to durable records when it saves a reply. Only attached exploratory files can enter Python. Attached verified results supply aggregate evidence for discussion.
 It starts exploration only for an explicit computational request.
 It then composes, validates, and publishes the reply.
 Model calls are reserved before dispatch. The journal reuses saved model and tool receipts after interruption.
@@ -75,8 +76,7 @@ Its restrictions are described in [security](security.md#generated-code-boundary
 | Conversation | 60 turns |
 | Conversation transcript | 240,000 characters |
 | User message | 8,000 characters |
-| Explicitly selected prior exploratory artifacts | Four per turn |
-| Selected analysis results | Four per interpretation |
+| Attached explorations and verified results combined | Four distinct items per message |
 | Model calls | 24 per turn |
 | Script executions | Eight per exploration |
 | Input/output inspections | 16 per exploration |
@@ -91,7 +91,7 @@ The conversation limit causes an explicit stop, not silent transcript truncation
 ## Evidence and replies
 
 Context citations must resolve against the turn's pinned revision.
-Analysis references must belong to the turn's authorized catalogue.
+Analysis references must belong to the attached results. A revoked or unavailable result cannot be silently replaced.
 Every digit-written numerical claim needs a source key and value.
 Each short numerical handle names one source value, including literals in a prespecified question.
 The renderer resolves supported numeric placeholders, then validation checks the exact source and permitted rounding.
@@ -107,19 +107,20 @@ These checks do not verify every nonnumeric statement or prove scientific validi
 
 ## Saved analysis artifacts
 
-At submission the [discussion reader](../backend/integration/experiment_discussion.py) binds published results to this conversation. It rechecks the policy digest, artifact identity and checksum when assembling evidence. A later result cannot enter an earlier turn. A run without a published result supplies no estimate.
-
-The reply selects references from the supplied result catalogue. A supporting link opens the saved Run Inspector. Analysis files cannot be selected as exploration inputs. Chat's own saved files remain available for descriptive follow-up work.
+The [discussion reader](../backend/integration/experiment_discussion.py) checks the selected results against the conversation at submission. It rechecks the policy digest and result checksum when assembling evidence and confirms that publication still holds before saving the reply. A supporting link opens the saved Run Inspector. A later result cannot enter an earlier turn.
 
 See [the discussion contract](component-contracts.md#saved-analysis-to-chat).
 
 ## Frontend behavior
 
-The frontend polls persisted turn status and displays complete replies.
-Token streaming is deferred.
-The URL owns the selected conversation.
-The composer owns unsent text and mode.
-Local state owns selected follow-up artifacts.
+The browser subscribes to [saved turn progress](api-reference.md#progress-subscriptions) while a turn is active. The thinking indicator follows the current stage. Chat reloads the saved conversation when the turn ends and displays the complete reply or failure.
+Opening the Context Pack panel loads the conversation's selected revision. Hiding and reopening it keeps the selected column. Applying an edit updates the selection from the saved response. The inspector for an existing run continues to use its own frozen revision.
+
+The URL selects the conversation and optional run. Switching side panels keeps run progress connected. Chat can send and receive messages while Design runs or progress is unavailable.
+
+The composer keeps the text, message mode and selected artifacts together in memory for that conversation. Returning from Data, Context or Analysis restores all three. The browser clears the draft when the API accepts the message, when you discard it, or when you sign out or reload the page.
+
+Chat messages can discuss the dataset before or after analysis. Only the **Start Analysis** or **Run again** control in Chat launches an analysis. The Analysis page opens existing runs. New messages use the current Chat contract. A pending turn from a retired contract requires a new message.
 
 Enter sends a message.
 Shift+Enter inserts a newline.

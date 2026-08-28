@@ -63,7 +63,7 @@ Exploration supports descriptive computation and charts. Its loop can inspect in
 
 Each exploration request exposes the remaining script, inspection and total action allowances. Every attempted action, including a failed lookup or final submission, uses the total allowance. This lets the agent reserve a final submission even when individual tool allowances remain.
 
-In **Update context** mode, chat can propose keyed edits and an analysis brief. **Apply changes** validates and saves them together as a new context revision. Discussion alone changes no context. Starting analysis freezes the applied inputs and the execution scope. Chat can discuss only the verified results available to that turn.
+Chat owns the applied question. In **Update context** mode, Chat can propose keyed edits alongside a question. **Apply changes** validates both together. Only a factual edit creates a new Context revision. Discussion alone changes no context. Starting analysis freezes the applied inputs and the execution scope. Chat can discuss only the verified results available to that turn.
 
 ## Preserve ownership through failure and recovery
 

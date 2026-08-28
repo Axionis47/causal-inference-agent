@@ -51,8 +51,7 @@ A lock requested through the owned lookup belongs to the caller's transaction.
 
 The catalog reads one extra matching row to set `has_next` in the same database query as the page.
 An empty page past the end returns `has_next: false`.
-The owner-facing preview and download share a source read. Reads for saved workflow bindings
-still take the exact version ID and expected checksum through `DatasetReader`.
+Each preview checks ownership. The first preview verifies the source checksum and indexes CSV record boundaries, including quoted newlines. The API process retains at most four indexes and their decoded source text. Later pages read only the requested records. A file identity, size or timestamp change forces a fresh checksum and index. Downloads and workflow reads still verify the original bytes directly.
 
 | Caller | Connection | Where to extend |
 | --- | --- | --- |
@@ -108,7 +107,7 @@ Chat locks the conversation and checks turn ownership, successful completion, co
 It rejects a stale proposal or an active competing turn.
 
 The operation resolves proposal-local edit references.
-It saves edits, the exact applied question and evidence, and the chat selection in one transaction.
+A question alone reuses the selected pack. Factual edits, the resolved question and the Chat selection commit in one transaction. Direct question edits use the same conversation lock and compare the expected pack and previous question ID.
 A repeated Apply returns the same selected revision.
 Earlier turns and analysis inputs remain unchanged.
 
@@ -122,7 +121,7 @@ The [launch transaction](../backend/integration/analysis_run.py) resolves the ex
 
 ### Chat connections
 
-The conversation supplies the version and applied revision under the same lock used by Apply. The browser receives a saved run identity. The worker reads the pinned records even if the conversation later changes.
+The conversation supplies the version, applied revision and exact question under the same lock used by Apply. The browser receives a saved run identity. The worker reads the pinned records even if the conversation later changes.
 
 ## Design, Coding and execution
 
@@ -130,4 +129,4 @@ The conversation supplies the version and applied revision under the same lock u
 
 ## Saved analysis to Chat
 
-[The discussion reader](../backend/integration/experiment_discussion.py) captures published results for this conversation at submission. The policy digest and result checksum must still match when a worker reopens the artifact. Chat supplies those values to the model as computed evidence and validates cited references against the turn's catalogue.
+[The discussion reader](../backend/integration/experiment_discussion.py) captures only the published results the user attached from this conversation. The policy digest and result checksum must still match when a worker reopens a result. Chat validates cited references against that selection and checks publication authority again before saving the reply.

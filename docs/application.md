@@ -6,7 +6,7 @@ Causal Workspace connects a causal question to the study records, assumptions an
 
 1. Upload a CSV. The [dataset library](user-guide.md#sign-in-and-select-data) keeps the original bytes and an immutable version.
 2. Attach study material in [Context](context-slice.md). Review each proposed statement against its source and save a revision. Record remaining uncertainty.
-3. Open [Chat](chat-slice.md) with a specific revision. Explore the data or propose a revised question. Apply changes to save the new study account and select it for future turns.
+3. Open [Chat](chat-slice.md) with a specific revision. Explore the data, apply a question and reuse the pack for other questions. Review factual changes separately.
 4. Start an [Analysis Run](analysis-run-evidence.md) from the applied question. The inspector shows the exact inputs, evidence, progress and limitations of that run.
 5. [Design](experiment-design-handoff.md) evaluates identification and seals a policy. Coding generates an implementation and tests it against an independent synthetic reference.
 6. A launch with [live execution](experiment-live-results.md) enabled can apply a verified candidate to the bound data and publish a result without another approval prompt. Open that version in Chat for follow-up discussion.

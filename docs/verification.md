@@ -27,7 +27,7 @@ uv run python scripts/test.py
 
 The script installs application and worker schemas before pytest.
 It refuses a test database name other than `causal_test`.
-The fixtures reset test data.
+Tests that request the isolated database fixture, including API client tests, reset test data. Pure contract checks skip this setup. The default suite blocks real model calls.
 Do not point destructive tests at the preview or a user's database.
 
 ## Replay the ten study inputs
@@ -48,10 +48,13 @@ Each case checks the input hashes, uploads the table and notes, saves a reviewed
 | --- | --- |
 | [Dataset intake](../tests/test_datasets.py) | Byte preservation, replay, ownership and malformed input |
 | [Context](../tests/test_context.py) and [Chat](../tests/test_chat.py) | Revision conflicts, source citations, isolated artifacts and recovery |
-| [Launch](../tests/test_analysis_run.py) | Selection fingerprints, concurrent Apply, rollback and frozen evidence |
-| [Design](../tests/test_experiment_handoff.py) and [scientific review](../tests/test_experiment_scientific_seal.py) | Decision dependencies, evidence and policy acceptance |
+| [Launch](../tests/test_analysis_run.py) | Question revisions on a shared pack, sourced timing, selection fingerprints, concurrent Apply, rollback and frozen evidence |
+| [Design](../tests/test_experiment_handoff.py) and [scientific review](../tests/test_experiment_scientific_seal.py) | Decision dependencies, scientific objections, bounded Coding review and policy acceptance |
 | [Coding](../tests/test_experiment_coding.py) and [synthetic checks](../tests/test_experiment_verification_profiles.py) | Candidate identity, rejected implementations and known-answer comparisons |
 | [Execution](../tests/test_experiment_live.py) | Revocation, exact version, stale verification, publication and owner checks |
+| [Partial results](../tests/test_partial_release.py) | Exact dependent outputs, shared failures, withheld explanations and independent sandbox calculations |
+
+The [input review tests](../tests/test_design_admission.py) check that the question and evidence kept by the controller match the exact supplied decisions. They check missing and duplicated decisions, masked hints and definitions, and a summary containing a year. With the configured provider, run `python -m scripts.verify_design_admission` for one live call using only synthetic inputs. It pairs questions that differ only in wording with disclosures that express the same finding in digits and words. Inspect both the isolated review verdicts and the downstream prompts. A successful classifier test does not demonstrate that every disclosure will be caught.
 
 ## Sandbox verification
 
@@ -64,6 +67,10 @@ Compare known answers, mandatory feasibility failures and deliberately wrong can
 Use a synthetic dataset in an isolated installation. Start the worker and matching sandbox, configure Vertex AI and review [data transfer](security.md#external-data-transfer). Use [Context acceptance](../scripts/context_acceptance.py) and [Chat acceptance](../scripts/chat_acceptance.py) with the corresponding local account and dataset. Inspect provider inputs, outputs, usage, validation failures and saved receipts. Check that a run with no published result supplies no number to Chat.
 
 Run `pnpm --dir web test:browser` against the test application with the credentials and fixture paths named by each [browser spec](../web/e2e). Report skipped fixture-dependent journeys separately. Check upload, save, reopen, a concurrent revision, Chat navigation, **Start Analysis**, a reload of the exact run and the result link. Confirm the original question stays fixed after a later Apply.
+
+For the [question editing journey](../web/e2e/question.spec.ts), set `E2E_QUESTION_RUN` to the absolute path of a saved Run binding from the test account on a reviewed pack without an embedded question. The test opens a new conversation, applies a question, starts a real run, then changes the question and reloads on a narrow screen. It checks the earlier run and the pack revision list against the API. Use an isolated worker and test credentials because the launch can enqueue work.
+
+Set `E2E_PARTIAL_RUN` to the binding of a published run with one withheld effect and one scalar estimate. The read-only browser check verifies that withheld effects carry reasons without numeric cells, then reloads the result on mobile.
 
 ## Documentation checks
 

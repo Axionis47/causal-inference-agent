@@ -28,6 +28,7 @@ A complete backup requires the database and referenced files together.
 | `chat_turns` | Chat workflow | Ordered immutable request; processing state; immutable completed reply |
 | `chat_artifacts` | Chat | Immutable output manifest published with a completed reply |
 | `chat_context_selections` | Chat | Append-only selection created by an applied context proposal |
+| `chat_questions` | Chat | Immutable UUID, unique conversation and revision number, pack revision, selected question and request hash. Chat serializes writes under the conversation lock |
 | `experiment_runs` | Analysis Run | Immutable launch binding; unique owner, conversation, and submission |
 | `experiment_events` | Analysis Run | Immutable ordered event within a Run; the launch event commits with the Run |
 | `experiment_design_states` | Analysis Run | One versioned Design checkpoint per Run with reviewed scopes and decision state |
@@ -59,26 +60,27 @@ Their raw database identities are not expected to match.
 A context revision stores all keyed statements once.
 The [Context PostgreSQL adapter](../backend/context/postgres.py) owns table access and stages the revision, source membership, and pack pointer together.
 Only Context resolves the private source keys. Consumers receive detached values scoped to an exact dataset version and revision.
-It also stores the applied question and exact evidence references when the user applies a question.
-The `analysis_brief` JSON key supports the current selection and the historical read format. The current format captures the selection's provenance on the exact revision. Existing revision content and hashes remain immutable.
+Optional `temporal` metadata binds the time structure to a reviewed study-process statement and the exact dataset headers. The original `analysis_brief` remains readable for historical revisions and compatible imports. A new factual revision does not inherit an embedded question.
+
+Chat owns the current question, selected by the highest revision for that conversation on its selected pack. Proposal references resolve before commit. Factual edits carry the question text forward and take evidence links only from the new proposal. A turn records its submitted question ID and frozen selection. A Run pins the question ID and selection fingerprint, so historical reads never look up the latest question. A null Run question ID reads the original embedded brief. No backfill changes earlier fingerprints.
 The current pack pointer can advance without changing previous revisions.
 A conversation's applied context selection does not overwrite its initial binding.
-Each turn freezes the selected revision at submission.
+Each turn freezes the selected revision and explicit attachments at submission. The library reads existing Chat manifests and published analysis records. It creates no second copy. The turn's JSON inputs store selected exploration identities and selected run bindings. A reply retains exact evidence references for reopening.
 
-[PostgresChat](../backend/chat/postgres.py) owns conversation, turn, selection, and artifact ORM access.
+[PostgresChat](../backend/chat/postgres.py) owns conversation, question, turn, selection, and artifact ORM access.
 Conversation creation takes the dataset-version lock. Send, retry, and Apply take the conversation lock.
-For Apply, Context writes the successor revision and moves the pack pointer. Chat appends the selection before both changes commit.
+A question edit changes only Chat. When a proposal includes factual edits, Context writes the successor revision and moves the pack pointer. Chat appends the selection before both changes commit.
 Analysis launch reads the detached Chat scope under the same lock and writes its own frozen inputs in that transaction.
 The worker journal owns delivery state, spent calls, receipts, and atomic publication of the reply and immutable manifest.
 Private execution and storage metadata stays with those persisted receipts and manifests. Consumers receive detached records and checked bytes.
 The Chat repository and worker split uses the existing schema and preserves the checkpoint and receipt formats.
 
 The [Analysis Run launch](analysis-run-evidence.md) pins the applied Context revision and dataset version, plus fingerprints for the Question, Context Pack, and column roster.
-It resolves the Question and evidence through the saved Context reference. The launch event and Run are written in one transaction.
+It resolves the question through the saved Chat reference when present and reads evidence through the saved Context reference. The launch event and Run are written in one transaction.
 
-For a Design-authorized launch, that transaction also writes the initial Design checkpoint and durable queue entry. The checkpoint records scoped evidence, accepted decisions and the current policy pointer. The [Experiment Policy handoff](experiment-design-handoff.md) saves an immutable scientific policy revision. Policy acceptance updates the checkpoint, policy, and ordered event together. That exact current revision is available to Coding immediately. Earlier readiness rows remain stored as historical assessments.
+For a Design-authorized launch, that transaction also writes the initial Design checkpoint and durable queue entry. The checkpoint records scoped evidence, accepted decisions and the current policy pointer. Its private `input_reviews` map stores a decision under the fingerprint of each reviewed key, kind and visible content. Repeated reads on the same run reuse that decision. The scientific seal includes the map. Earlier seals without it retain their original digest. An unfinished older design without a reviewed question needs a new launch. The [Experiment Policy handoff](experiment-design-handoff.md) saves an immutable scientific policy revision. Policy acceptance updates the checkpoint, policy, and ordered event together. That exact current revision is available to Coding immediately. Earlier readiness rows remain stored as historical assessments.
 
-The policy JSON can store ordered typed parameters, anchored periods, exact inference, and the independent assessment of material choices. The verification receipt JSON binds the current verification profile and gate fingerprint. These fields require no schema migration. Readers preserve historical records and their stored fingerprints.
+The policy JSON can store ordered typed parameters, anchored periods, exact inference, and the independent assessment of material choices. The verification receipt JSON binds the current verification profile and gate fingerprint. These fields require no schema migration. Coding requires a version 2 plan and exact program and driver digests. The execution and artifact readers use the generated program and version 2 aggregate format. Retired fixed-dispatch records are outside the supported contract. No stored rows are converted or deleted.
 
 ## Operation states
 
@@ -108,7 +110,7 @@ The following are derived views:
 - Context dependency projections and participant indexes.
 - Frontend caches and form state.
 - Inspector views of policy decisions and progress.
-- Turn-bound artifact catalogues.
+- Turn-specific artifact selections.
 
 Derived views must preserve their input identity.
 They cannot become independent scientific records.
@@ -136,6 +138,7 @@ Dataset versions, context revisions, Chat selections, saved replies and newer An
 | `6bf5c4a36920` | Ordered immutable implementation attempts for each accepted policy. Existing candidates enter as attempt one |
 | `defc20261212` | Isolate historical analysis records and trigger functions in a separate schema |
 | `ef0120261212` | Permanently delete registered analyses, their worker state and the intermediate schema |
+| `fa1320261213` | Add immutable Chat questions and a nullable Run reference. Downgrade refuses to discard saved questions |
 
 The [Alembic revisions](../migrations/versions) define schema changes and their dependencies.
 Do not reinterpret a saved snapshot as a different contract.

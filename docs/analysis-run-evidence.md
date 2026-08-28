@@ -10,6 +10,8 @@ Chat supplies the authenticated conversation and its applied selection. Dataset 
 
 The Analysis Run list supplies the current applied selection and its fingerprint. Start sends that fingerprint with the conversation and submission IDs. A first launch verifies the selection under the same conversation lock used by Chat Apply. The saved binding includes the pinned Question, versions, fingerprints, and the column roster count and digest.
 
+The `selection-2` contract binds the question revision and full selection alongside the dataset, pack and capability scope. Start and Apply serialize under one conversation lock. A second edit cannot change a started Run, even when the text is identical. Old bindings still reopen against their original evidence. A new execution requires the reviewed handoff.
+
 Design uses the same application port with its own reader purpose. It can page a frozen inventory, ask for the keys linked to one anchor, or request exact keys. An exact page distinguishes requested records from their referenced evidence. Each record has a content hash and byte length. Oversized records include the same hash and length on every fragment and return exact byte ranges. The page tells the reader separately whether scope is exhausted and whether delivery is complete. These flags describe retrieval. Design owns scientific judgments.
 
 The JSON journal resumes from the last seen sequence. The first event records the atomic launch receipt. The source for the transport and field definitions is the [generated OpenAPI schema](../web/openapi.json).

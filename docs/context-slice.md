@@ -88,15 +88,14 @@ It does not create causal arrows.
 
 ## Applied question
 
-Initial preparation publishes a draft revision with source-linked proposals. A reviewer can confirm, correct, or leave those statements unresolved to create a curated revision. Applying a question records its exact text and the existing reviewed facts it needs on a saved revision.
+Initial preparation saves a draft with source-linked proposals. Review the relevant facts and save a curated revision. [Chat](chat-slice.md) owns questions. A proposed question can link exact outcome columns, exposures, events and evidence for scope and timing. The original `analysis_brief` remains available on historical records and imports. Direct Chat edits create no new pack.
 
-The review flow lets the user open the exact source passage, correct or add a statement, and reopen the saved correction. This is the acceptance standard for extraction. An imperfect proposal can be corrected before it enters the applied selection.
+## Reviewed timing
 
-The applied question selects exact outcome columns, exposure column groups or documented exposure events, and source keys for outcome meaning, scope, and timing. These keys can point to any reviewed field that supports the fact. One note can support multiple needs. Optional unknowns remain visible. Study and Design determine causal roles, assumptions, and methods from the frozen facts.
+Under **Dataset**, first save a reviewed study-process statement. Open **Study timing**, choose that statement, then choose the period, outcome and any unit column from this dataset. Select year or month and give a common first treated period, or select an adoption column and a never-treated code for staggered starts. Save the reviewed revision.
 
-The existing `analysis_brief` wire and storage key carries the current question selection. Previously saved fixed-slot records remain readable with their original hashes. Context edits or new preparation revisions require a fresh Apply for the new revision. Intentionally selected historical revisions with an applied question use their own frozen evidence.
+The declaration is optional. Column roles must be distinct. A conflicting, withdrawn or replaced source requires a new declaration or removal. Design can inspect time structure and bounded pre-treatment summaries only when the frozen declaration is valid. A sentence in the notes cannot grant this access. Removing the declaration affects later revisions only.
 
-Readiness verifies the selected identities, review and provenance, and declared conflicts. Chat proposes how the cited facts support the exact question for the user to review. The server cannot infer factual entailment or identify an effect from arbitrary prose.
 ## Exact retrieval
 
 The shared operation is `read_context(db, version_id, revision_id, keys)`.
@@ -122,6 +121,10 @@ Expansion does not recursively traverse the complete relationship graph.
 `included_keys` records dependency additions.
 Empty slots outside those keys are projection placeholders.
 Use the complete revision endpoint to inspect the full saved pack.
+
+## Reviewing concurrent changes
+
+The workspace polls `context/status` for the current revision ID, source count and latest preparation summary. A changed head or source count refreshes the workspace. A clean editor follows the latest revision unless its URL selects a specific revision. Opening an editor or staging a change pins its original revision. If another reviewer saves first, the draft stays visible until the user discards it or leaves. Refresh failures keep the editor mounted and provide a retry. Concurrent changes are never merged automatically.
 
 ## Writes and recovery
 

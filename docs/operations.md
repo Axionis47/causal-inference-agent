@@ -238,7 +238,7 @@ Keep the database volume and private files.
 Do not use `docker compose down -v` as a restart command.
 That command deletes the database volume.
 
-The queue recovery jobs inspect stale worker deliveries.
+The queue recovery jobs inspect stale worker deliveries. Each task checks failed deliveries against active domain records by job ID in PostgreSQL. A failed delivery from before a retry cannot overwrite the new attempt.
 Domain recovery reuses saved receipts and consumed budgets.
 The API marks eligible operations retryable.
 Do not edit counters, grants or receipts to force a retry.

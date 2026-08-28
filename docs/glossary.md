@@ -3,7 +3,7 @@
 | Term | Meaning |
 | --- | --- |
 | Dataset version | Immutable source bytes, checksum and original column positions for an upload. |
-| Context Pack | Version-specific study account containing keyed statements, sources, relationships and the applied question. |
+| Context Pack | Version-specific study account containing keyed statements, sources, relationships and optional reviewed timing. |
 | Applied revision | The context revision selected by the conversation. New edits need an explicit Apply to change it. |
 | Analysis Run | An immutable launch binding and the work attached to it. |
 | Selection fingerprint | Digest covering the owner, conversation, exact inputs, contract versions and execution scope. |
