@@ -15,6 +15,7 @@ CURRENT_MANUAL = (
     "README.md",
     "docs/README.md",
     "docs/application.md",
+    "docs/engineering-case-study.md",
     "docs/engineering-decisions.md",
     "docs/user-guide.md",
     "docs/architecture.md",

@@ -31,7 +31,7 @@ Consider an illustrative study asking about the effect of offering a training pr
 | `baseline_score` | Measures an assessment before assignment. | Supplies measurement and timing evidence. Any selected use still needs the applicable policy binding. |
 | `followup_score` | Measures the assessment in the specified follow-up window. | Binds the outcome and its measurement window. |
 
-Study first records the target, population, units, treatment meanings, assignment account, and exact comparison. Design then evaluates any additional columns in that accepted study's scope. The same column can have different relevance at different assignment events; it does not receive one universal causal label.
+Design reviews the column inventory against the applied question. It uses the assignment account and timing to propose the population, units, treatment and comparison. The same column can have different roles at different assignment events.
 
 A baseline measurement can improve precision without being a common cause of assignment and outcome. Conditioning on attendance after the offer can change the question being answered. [Design](experiment-design-handoff.md) must justify the selected use, timing and assumptions before accepting the policy.
 

@@ -17,6 +17,7 @@ Use the [operations guide](operations.md) to run the application locally.
 
 | Document | Contents |
 | --- | --- |
+| [Engineering case study](engineering-case-study.md) | How a study moves through Design and Coding, what the traces revealed, measured token use and ten-study results |
 | [Engineering decisions](engineering-decisions.md) | Rationale, tradeoffs, column example, context access, reasoning, and chat loop |
 | [Architecture](architecture.md) | Module ownership, dependencies, and runtime flow |
 | [Technology stack](tech-stack.md) | Library choices, responsibility boundaries, and deployment design |

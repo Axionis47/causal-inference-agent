@@ -1,6 +1,6 @@
 # Feature walkthrough
 
-For a complete analysis, follow the [Cookie Cats retention study](../README.md#a-real-analysis-of-player-retention) from the applied question through the frozen design to the reopened result.
+See the [Cookie Cats question and saved result](../README.md#a-real-analysis-of-player-retention). The [engineering case study](engineering-case-study.md#how-one-study-moves-through-the-system) follows the evidence through Chat, the frozen design and execution.
 
 Six views of the running local application, with real backend responses and saved work.
 Each image uses a 1440 × 1000 browser viewport. Click an image for full size.
