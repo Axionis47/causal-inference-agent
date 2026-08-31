@@ -1,14 +1,16 @@
 # Causal Workspace
 
-Causal Workspace is a web app for analysts who want to use AI to investigate cause and effect. You review the evidence, choose the question and decide when to run the analysis. The agent proposes a study design, writes Python and tests it. You can inspect which people it included, which assumptions it made and why it reported or withheld an estimate.
+**How much of a causal analysis can I hand to an AI agent while keeping the analyst in control?** Causal Workspace is my working prototype for exploring that question.
+
+You review the data and study notes, ask a question in Chat and decide when to start. The agent proposes a comparison, writes Python and tests it. You can inspect its assumptions and see why it reported or withheld an estimate.
 
 [Engineering case study](docs/engineering-case-study.md) · [Screenshots](docs/screenshots.md) · [Current status](#current-status) · [Run locally](#try-it-locally)
 
-## Why I built it
+## Why I chose causal inference
 
-My design principle for this AI engineering project was simple. **People should control the decisions that matter and see enough evidence to decide whether they trust the answer.**
+I wanted to learn AI engineering by building something I could judge for myself. Working alone meant being my own subject matter expert. My statistics background helped me spot when a reasonable-looking line of Python changed the question being answered.
 
-I was working alone, so I needed a problem where I could be the subject matter expert. A probabilistic model can produce convincing code for the wrong comparison. My background in statistics let me recognize that mistake, explain why it mattered and turn it into a test.
+I want the person who knows the study to **control the decisions that matter and see enough evidence to decide whether they trust the answer.**
 
 ## A real analysis of player retention
 
@@ -24,19 +26,29 @@ The agent kept all **90,189 assigned players**. Day-seven retention was 19.02% a
 
 I could check the [frozen design](docs/images/gate-design.png) and reproduce the arithmetic from the [group counts](docs/engineering-case-study.md#checking-the-retention-result). Whether the result supports a causal claim still depends on the assignment and measurement records.
 
-## What I learned
+## What I had to figure out along the way
 
-**Read the trace before adding a rule.** In an [election study](docs/engineering-case-study.md#the-election-trace), two programs agreed on the estimate and disagreed about whether races clustered unusually close to a tie. The trace showed that the design left each programmer to decide what counted as “close.”
+**What does a column mean?** The header `rounds` leaves out the 14-day window. The [Context Pack](docs/screenshots.md#3-read-the-supporting-source) lets you check the agent’s interpretation against the source, correct it and reuse that work for another question.
 
-That’s why Coding checks the plan for missing decisions while Design can still revise it. The system then freezes the population, method and reporting rules before the agent sees the estimated effect. This limits **p-hacking** within a run. A person could still run several analyses and selectively report one.
+**What happens when the table gets wide?** In one [61-column study](docs/engineering-case-study.md#how-i-handle-wide-tables), the agent reviewed 32 columns, then 29. I added a running summary so later evidence could challenge earlier assumptions. I’m still testing what gets lost.
+
+**What does “that chart” mean three turns later?** Chat remembers the conversation. To reuse a calculation, select **Use in follow-up** on the [saved chart](docs/screenshots.md#4-reopen-chat-and-visualization). That extra click makes it clear which files the agent can use for this message.
+
+## How tracing changed my approach
+
+In an [election study](docs/engineering-case-study.md#the-election-trace), two programs agreed on the estimate but disagreed about whether races clustered unusually close to a tie. Tracing the calculations back to the instructions showed me I’d left each program to decide what counted as “close.”
+
+Tracing became essential. I learned to ask what I’d given the model to work with before adding another rule. When it repeated one citation 723 times, I found I’d given it bookkeeping the application could do. I [simplified the tool](docs/engineering-case-study.md#what-a-trace-taught-me-about-tool-design).
+
+For the election problem, I changed the [handoff between Design and Coding](docs/engineering-case-study.md#how-one-study-moves-through-the-system). Coding flags ambiguous choices while Design can still revise the plan. I’m still testing that division of work. To limit **p-hacking** within a run, the app freezes the population, method and reporting rules before the agent sees the estimate.
 
 ## Current status
 
 | Area | Where it stands |
 | --- | --- |
-| Local workflow | Upload a CSV, review sources, apply a question in Chat and start an analysis. You can [inspect the design and verification checks](docs/engineering-case-study.md#how-one-study-moves-through-the-system), reopen results and attach them to a follow-up question. |
-| Evaluation | In the [second ten-study trial](docs/engineering-case-study.md#what-the-ten-studies-showed), a separate calculation reproduced all nine published results. One estimate was withheld. Eight designs passed every scientific criterion. |
-| Deployment | I tested the app locally. Cloud deployment and gVisor isolation remain unverified. |
+| Evaluation | In the [second ten-study trial](docs/engineering-case-study.md#what-the-ten-studies-showed), a separate calculation reproduced all nine published results. One estimate was withheld. Review still found problems in two designs. I don’t know yet how well this generalizes to new studies. |
+| Observability | I can inspect saved decisions, checks and failures. Following individual model calls across a whole run still takes [extra instrumentation](docs/engineering-case-study.md#what-i-can-see-in-a-run). |
+| Deployment | The prototype runs locally. Cloud deployment and gVisor isolation remain unverified. |
 
 ## Try it locally
 

@@ -1,16 +1,16 @@
-# How I decided what a causal AI agent could do on its own
+# What I’m learning about giving a causal AI agent more autonomy
 
 Two programs gave me the same estimate for an election study. One warned that something looked unusual about the races near a tie. The other said the check passed. If I had tested only the final number, I would have counted the run as a success.
 
-I built [Causal Workspace](../README.md) to see how much of an analyst's work I could delegate while keeping the study understandable to the person responsible for it. The most useful engineering habit I developed was to **read the trace before adding another control**. I wanted to find the first place where the system lost evidence, made an unjustified choice or asked the model to do unnecessary work.
+I started [Causal Workspace](../README.md) with a statistics question about which comparisons I could defend. Building a working prototype gave me a second question. When a run goes wrong, how do I tell whether the model made a poor choice, the tool left out evidence or I gave the agent an ambiguous task?
 
-[The election trace](#the-election-trace) · [The architecture](#how-one-study-moves-through-the-system) · [Token use](#what-the-model-calls-cost-in-tokens) · [Evaluation](#what-the-ten-studies-showed)
+[The election trace](#the-election-trace) · [Observability](#what-i-can-see-in-a-run) · [The current design](#how-one-study-moves-through-the-system) · [Token use](#what-the-model-calls-cost-in-tokens) · [Evaluation](#what-the-ten-studies-showed)
 
 ## The election trace
 
 The [question](../tests/fixtures/causal-studies.json) was whether narrowly winning a US Senate race changed the party's vote share the next time the seat came up. The comparison relied on races immediately above and below a winning margin of zero. An unusual concentration on one side could cast doubt on that comparison.
 
-The trace records what each model call received, what it returned and what the application did next. I worked back from the published result to the two programs and then to the instructions both received. The design specified a density check around zero. It left the programmer to decide how much of the distribution to use for that check.
+I worked back from the published result to the two programs and then to the instructions I’d recorded during evaluation. The design specified a density check around zero. It left the programmer to decide how much of the distribution to use for that check.
 
 | What I checked in the first trial | Generated program | Separate calculation |
 | --- | ---: | ---: |
@@ -23,15 +23,35 @@ I reconstructed the two bandwidths from the saved formulas using the same 1,297 
 
 **I moved that decision earlier.** Before Design can freeze a policy, Coding now has to explain how it would implement every step, including the checks. If it would have to invent a choice, Design gets the objection while revision is still possible. The [handoff tests](../tests/test_experiment_handoff.py) reject a review that skips a diagnostic.
 
-The next trial reproduced the calculations. A scientific reviewer still found a problem. The uncertainty calculation treated recurring races as independent. In a separate follow-up the design accounted for races sharing a state. That distinction between *reproducing a calculation* and *defending a study* shaped the rest of the product.
+The next trial reproduced the calculations. A scientific reviewer still found a problem. The uncertainty calculation treated recurring races as independent. In a separate follow-up the design accounted for races sharing a state. I needed separate ways to check whether I could *reproduce a calculation* and whether I could *defend a study*.
+
+## What I can see in a run
+
+Tracing became essential because I kept having to answer two different questions. As an analyst, I wanted to know why a result was released. As the engineer, I needed to know exactly what a model call received when it made a mistake.
+
+In the [player retention walkthrough](../README.md#a-real-analysis-of-player-retention), I used both views.
+
+| What I wanted to know | What I checked |
+| --- | --- |
+| Did the agent commit to a method before it estimated the effect? | The [saved run journal](../backend/integration/experiment_design_store.py) had 23 events. Event 14 froze the policy, event 18 recorded verification and event 23 published the result. |
+| What did verification cover? | The [Coding view](../web/src/features/analysis-run/coding.tsx) showed seven checks, including the library versions and agreement with a separate calculation on synthetic data. |
+| What did the model see and how much work did it do? | During evaluation I added a recorder around the [model calls](../backend/model_access.py). It captured the requests, replies, elapsed time and token usage for 12 calls. That’s where the [token counts below](#what-the-model-calls-cost-in-tokens) come from. |
+
+**The gap is connecting those views.** The app saves decisions and verification records. It also has optional LangSmith tracing for [context preparation](../backend/context/provider.py), [Chat turns](../backend/chat/worker.py) and model calls. I still can’t reliably follow a single analysis from the user’s question through every retry, tool call and publication decision in one trace. I need that visibility to judge whether another review step earns the time and tokens it costs.
+
+### What a trace taught me about tool design
+
+One response repeated the same citation 723 times before hitting the output limit. I had asked the model to label the source and category of evidence the application already knew how to look up. I changed the tool so the model could give a reference and a note. Code resolved the metadata and checked for duplicates.
+
+The failed response used 64,601 output tokens. Replaying that prompt with the simpler interface produced four operations and five references in 689 output tokens. That was one tool interaction. I still had to check whether the whole study could finish and whether its conclusions made sense.
 
 ## How one study moves through the system
 
 **Where does the analyst's judgment matter most?** In the [Cookie Cats experiment](../README.md#a-real-analysis-of-player-retention), someone who knows the game can tell me that the rounds count includes activity after assignment. That one detail explains why filtering out players with zero rounds could bias the comparison.
 
-I split the analysis into two harnesses. **Design** chooses a method that fits the question and the evidence. **Coding** checks whether the plan is specific enough to implement, then writes and tests the program. The application enforces the order of those steps, controls access to study data and applies the frozen rules for releasing results.
+I’m testing two harnesses. **Design** proposes a method that fits the question and the evidence. **Coding** checks whether the plan is specific enough to implement, then writes and tests the program. The application enforces the order of those steps, controls access to study data and applies the frozen rules for releasing results.
 
-This is how I keep the system general. An election study and a game experiment need different comparisons and different checks. Both need a clear population, a method chosen before seeing the result and an explanation when a check fails.
+I’m still deciding where to draw that boundary. The election study taught me that writing code can expose a missing scientific decision. Giving Coding a chance to question the plan before it’s frozen is one way I’m testing that lesson.
 
 ```mermaid
 flowchart TD
@@ -80,6 +100,8 @@ Here is how I would follow up on the retention study.
 | Edit the applied question | The question gets a new version. The pack stays the same unless I change the evidence. Earlier runs keep their original inputs. |
 
 The [history query](../backend/chat/postgres.py) supplies text and turn status. The [worker](../backend/chat/workflow.py) gives each selected result a short reference such as `a1` and supplies its question, input snapshot and result. The [result reader](../backend/integration/experiment_discussion.py) verifies the policy and result checksums. It checks publication again before saving the reply. An earlier mention of a number cannot silently pull a different run into the discussion.
+
+Charts raised a different problem. If I ask Chat to plot group means, Python runs in a sandbox and the model has to inspect the rendered figure before publishing it. If I later ask for the [same chart](screenshots.md#4-reopen-chat-and-visualization) with different labels, I can attach the saved exploration. Its files are then available to Python for that turn. A verified causal result gives Chat aggregate evidence for discussion. Attaching it does not authorize a new analysis.
 
 For a new question I can choose **Apply question** directly. In **Update context** mode the model can also propose a correction to a study fact. I have to apply it before it changes the pack. That separate action matters when I want to explore a hypothetical without changing the study record.
 
@@ -177,6 +199,10 @@ I checked whether there was any information left to estimate the law's effect. T
 
 That is why I chose a field I knew. My most useful contribution was knowing which question to ask when the software and the reviewer appeared to agree. In another field, I would start by learning how people doing the work spot a plausible mistake and building the first tests with them.
 
-My rule for the next change is to protect permissions and data access from the start, then read a real trace. Find the first decision that went wrong. Try the smallest change that addresses it. Replay the failure, a nearby valid case the change might block and the wider suite. Keep the original failures visible.
+## What I still need to learn
+
+I want to know when the extra review catches a scientific mistake and when it just repeats the same assumption. I also want to see which evidence drops out of a wide table summary and how often people have to reattach a chart to make a follow-up clear.
+
+For the next change, I’ll start with a trace, locate the first decision that went wrong and try the smallest fix I can test. Then I’ll replay the failure, a nearby valid case the change might block and the wider suite. I’ll need fresh studies as well. The familiar ones have already shaped the system.
 
 [Project overview](../README.md) · [Engineering decisions](engineering-decisions.md) · [Verification guide](verification.md)
