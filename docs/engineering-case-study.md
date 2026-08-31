@@ -49,6 +49,8 @@ The failed response used 64,601 output tokens. Replaying that prompt with the si
 
 **Where does the analyst's judgment matter most?** In the [Cookie Cats experiment](../README.md#a-real-analysis-of-player-retention), someone who knows the game can tell me that the rounds count includes activity after assignment. That one detail explains why filtering out players with zero rounds could bias the comparison.
 
+I can show where to find the population rule in the interface. I still don’t know whether an analyst would spot a bad rule there without my help. One test I’d like to run is to show a design that drops players with zero rounds and see whether someone catches the exclusion, finds the timing evidence and explains how it changes the comparison. That would tell me more about the interface than asking whether the result looks trustworthy.
+
 I’m testing two harnesses. **Design** proposes a method that fits the question and the evidence. **Coding** checks whether the plan is specific enough to implement, then writes and tests the program. The application enforces the order of those steps, controls access to study data and applies the frozen rules for releasing results.
 
 I’m still deciding where to draw that boundary. The election study taught me that writing code can expose a missing scientific decision. Giving Coding a chance to question the plan before it’s frozen is one way I’m testing that lesson.
@@ -164,9 +166,13 @@ Planning and scientific review used nearly 59% of the tokens. When I look for wa
 
 ### How I handle wide tables
 
-Imagine that an early column describes when someone joined a program and a much later one describes when a survey was collected. Reading columns in batches saves space, but a later batch needs a way to challenge an earlier assumption about timing.
+Suppose a survey score appears near the start of a table and the date of the survey appears near the end. If the survey came after someone joined a program, the program itself could have changed the score. Treating it as a baseline characteristic could distort the comparison. The columns might be dozens of fields apart.
 
-Design reads up to 32 column records at a time. Code tracks which columns it has seen. A [working summary](../backend/analysis_run/design_synthesis.py) carries up to 12 findings in 8 KiB, each linked to the underlying evidence. It keeps a challenge together with the finding it challenges. Design can go back to the frozen records for detail.
+I’m trying to balance how much the model sees in one call with how much it remembers across calls. Sending every definition repeatedly costs tokens. Reviewing each batch in isolation risks losing the connection between score and date.
+
+1. **Track coverage in code.** [Design](../backend/analysis_run/design.py) reviews up to 32 column records at a time. The application checks the column IDs against the frozen inventory and rejects skipped or duplicate entries.
+2. **Carry useful questions forward.** A [working summary](../backend/analysis_run/design_synthesis.py) holds up to 12 findings or open questions within 8 KiB. A later batch can challenge a finding about timing. The summary keeps the challenge with the finding it refers to.
+3. **Keep the source available.** Design can [read the exact records](analysis-run-evidence.md#launch-and-evidence-handoff) from the frozen Context Pack. That helps if the agent recognizes a gap. It may still overlook the need to check when the survey happened.
 
 In a separate 61-column observational study, the two reviews covered **32 and 29 columns** and used **6,571 and 6,593 total tokens**. Those figures cover the column reviews alone. The [default upload limit](../backend/config.py) is 200 columns. A [test with a simulated model](../tests/test_experiment_handoff.py) raises it to 2,000 to check that each column appears once. That test says nothing about how well a live model would reason over 2,000 columns.
 
