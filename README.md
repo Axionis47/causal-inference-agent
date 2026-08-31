@@ -2,7 +2,18 @@
 
 **Causal Workspace is a work in progress.** I’m building a web app where an analyst sets a causal question and reviews the evidence. An AI agent proposes a comparison, writes Python and tests it. My goal is to help the analyst decide when to trust the answer and when to challenge it.
 
-[Engineering case study](docs/engineering-case-study.md) · [Screenshots](docs/screenshots.md) · [Current status](#current-status) · [Run locally](#try-it-locally)
+[Engineering case study](docs/engineering-case-study.md) · [Screenshots](docs/screenshots.md) · [Technology guide](docs/tech-stack.md) · [Current status](#current-status) · [Run locally](#try-it-locally)
+
+## Tech stack
+
+| Technology | How I use it |
+| --- | --- |
+| Gemini on Vertex AI | Propose a study, then write Python for the frozen design. |
+| LangGraph, Procrastinate | LangGraph routes Chat and Design steps while Procrastinate queues jobs. |
+| Python, FastAPI, Pydantic | Validate API requests and model responses against schemas. |
+| PostgreSQL, SQLAlchemy | Save each run’s input versions and decisions for review. |
+| Docker, NumPy, SciPy | Test code offline on synthetic cases before it can access study data. |
+| React, TypeScript, TanStack | Show run progress and let analysts reopen the evidence. |
 
 ## What I learned from a brittle workflow
 
@@ -48,7 +59,7 @@ I could inspect the [frozen design](docs/images/gate-design.png) and check the a
 | Area | What I’ve checked and what’s still open |
 | --- | --- |
 | Evaluation | In the [second trial on ten familiar studies](docs/engineering-case-study.md#what-the-ten-studies-showed), a separate calculation reproduced all nine published results. One estimate was withheld. Scientific review still found problems in two designs. I need fresh studies to judge how well this generalizes. |
-| Observability | The app saves decisions, checks and failures. Following every model call across a run still takes [extra instrumentation](docs/engineering-case-study.md#what-i-can-see-in-a-run). |
+| Observability | The app saves decisions, checks and failures. LangSmith tracing is optional. Following every model call across a run still takes [extra instrumentation](docs/engineering-case-study.md#what-i-can-see-in-a-run). |
 | Deployment | The prototype runs locally. Cloud deployment and gVisor isolation remain unverified. |
 
 ## Try it locally
