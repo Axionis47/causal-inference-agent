@@ -1,69 +1,46 @@
 # Causal Workspace
 
-**Causal Workspace is a work in progress.** I’m building a web app where an analyst sets a causal question and reviews the evidence. An AI agent proposes a comparison, writes Python and tests it. My goal is to help the analyst decide when to trust the answer and when to challenge it.
+I’m building a **working prototype for causal analysis**. An analyst reviews the evidence and decides what to ask. An AI agent proposes a study, writes Python and tests it. The hardest part is helping the analyst spot a bad decision even when the numbers look right.
 
-[Engineering case study](docs/engineering-case-study.md) · [Screenshots](docs/screenshots.md) · [Technology guide](docs/tech-stack.md) · [Current status](#current-status) · [Run locally](#try-it-locally)
+[Engineering case study](docs/engineering-case-study.md) · [Run locally](docs/tech-stack.md)
 
 ## Tech stack
 
 | Technology | How I use it |
 | --- | --- |
-| Gemini on Vertex AI | Propose a study, then write Python for the frozen design. |
-| LangGraph, Procrastinate | LangGraph routes Chat and Design steps while Procrastinate queues jobs. |
-| Python, FastAPI, Pydantic | Validate API requests and model responses against schemas. |
-| PostgreSQL, SQLAlchemy | Save each run’s input versions and decisions for review. |
-| Docker, NumPy, SciPy | Test code offline on synthetic cases before it can access study data. |
-| React, TypeScript, TanStack | Show run progress and let analysts reopen the evidence. |
+| Gemini on Vertex AI | Propose a study and write Python for the agreed design. |
+| LangGraph, Procrastinate | LangGraph routes Chat and Design. Procrastinate queues jobs. |
+| Python, FastAPI, Pydantic | Validate requests and model responses. |
+| PostgreSQL, SQLAlchemy | Keep input versions, decisions and results together. |
+| Docker, NumPy, SciPy | Test generated code on synthetic data in an isolated runner. |
+| React, TypeScript, TanStack | Let analysts inspect sources, follow a run and reopen results. |
 
-## What I learned from a brittle workflow
+## Why I built it this way
 
-I kept building tools that worked well for the study in front of me. Change the comparison or add a second outcome, and I’d find myself adding another tool and redesigning the workflow around it.
+Working alone, I needed a field where I could be my own subject matter expert. My statistics background gave me a way to challenge a plausible answer.
 
-I learned to separate the choices that vary by study from the rules I can enforce across studies. The agent can choose a method that fits the evidence. The application controls data access and enforces the [rules for reporting results](docs/engineering-case-study.md#5-explain-a-withheld-result).
+I started with specialized tools and a fixed sequence of steps. I thought that would make the agent reliable. It worked well on familiar studies, but adding a second outcome often meant building another tool and redesigning the workflow.
 
-**Now I read the trace before adding a rule.** Two failures led me in different directions.
+**Now I read the trace before I add a rule.** In an election study, two programs agreed on the estimate but disagreed on a diagnostic. I gave the coding agent a chance to flag missing decisions while the design can still change. In another run the agent repeated one citation 723 times. That time I simplified the tool and let code look up the source.
 
-- **I added a review.** In an [election study](docs/engineering-case-study.md#the-election-trace), two programs agreed on the estimate but disagreed about whether races clustered unusually close to a tie. I’d left “close” undefined. The coding agent now flags missing choices while the design can still change.
-- **I simplified a tool.** One response repeated the same citation 723 times. I’d asked the model to label each citation with a source and category the application already knew. The failed response used 64,601 output tokens. After I [moved that work into code](docs/engineering-case-study.md#what-a-trace-taught-me-about-tool-design), a replay of that one prompt used 689.
+I’m still testing how much freedom to give the Design and Coding agents. To limit p-hacking within a run, the app freezes the population, method and reporting rules before the agent sees the effect.
 
-I’m still testing the [split between Design and Coding](docs/engineering-case-study.md#how-one-study-moves-through-the-system). To limit **p-hacking** within a run, the app freezes the population, method and reporting rules before the agent sees the estimate.
+## Would you keep players who never played a round?
 
-## Why I chose causal inference
+In the [Cookie Cats experiment](https://www.kaggle.com/datasets/yufengsui/mobile-games-ab-testing), players were randomly assigned a gate at level 30 or 40. Did moving it to level 40 change how many came back on day seven?
 
-I wanted to learn AI engineering by building something I could judge for myself. Working alone meant being my own subject matter expert. My statistics background helped me spot when a single line of Python changed the question.
+![The analyst can edit the question or authorize a run on the displayed dataset and Context Pack.](docs/images/gate-question.png)
 
-## A real analysis of player retention
+Dropping 3,994 players with zero rounds sounds like routine cleanup. But the game counted rounds for **14 days after assignment**. The gate itself could change how much someone played. Filtering on play would change the comparison.
 
-In the [Cookie Cats experiment](https://www.kaggle.com/datasets/yufengsui/mobile-games-ab-testing), new players were randomly assigned a progression gate at level 30 or 40. Did moving the gate later change how many came back on day seven?
+The run kept all 90,189 assigned players. Day-seven retention was 19.02% at level 30 and 18.20% at level 40. The estimate was **0.82 percentage points lower** at level 40, with a 95% confidence interval from 0.31 to 1.33 points lower.
 
-[![The applied question, dataset version, reviewed Context Pack and Start Analysis control in Chat.](docs/images/gate-question.png)](docs/images/gate-question.png)
+![Saved result showing the estimated difference in retention, uncertainty and both data checks.](docs/images/gate-result.png)
 
-**Would you drop the 3,994 players who recorded zero rounds?** The game counted rounds for 14 days, even past the day-seven outcome. Filtering on play could change the groups we were comparing.
+## What I’m still testing
 
-The agent kept all **90,189 assigned players**. Day-seven retention was 19.02% at level 30 and 18.20% at level 40. The estimated effect was **0.82 percentage points lower** at level 40, with a 95% confidence interval from 0.31 to 1.33 points lower.
+- **Analyst control.** You can inspect sources, reuse a reviewed Context Pack for a new question and see why a result was withheld. Would another analyst notice if the agent quietly dropped the players with zero rounds? I haven’t tested that yet.
+- **Context.** A 61-column study needed two passes. The app checks coverage, but the model can miss a relationship across batches. Chat remembers the discussion. You reattach a saved chart or result to give a follow-up the exact evidence.
+- **Reliability.** In a second trial on ten familiar studies, a separate calculation reproduced all nine published results. One estimate was withheld. Two designs still fell short in scientific review. I need unseen studies and better tracing across retries to understand where this breaks.
 
-[![The saved retention result, its uncertainty and both data checks, with an option to discuss it in Chat.](docs/images/gate-result.png)](docs/images/gate-result.png)
-
-I could inspect the [frozen design](docs/images/gate-design.png) and check the arithmetic from the [group counts](docs/engineering-case-study.md#checking-the-retention-result). Would another analyst notice if the agent quietly excluded the players with zero rounds? I haven’t tested that yet.
-
-## Where the analyst needs visibility
-
-**Who decides what to analyze?** The analyst checks the [Context Pack](docs/screenshots.md#3-read-the-supporting-source) against the sources and decides when to start. A new question can reuse the same pack. With live execution enabled, verified code can run without a second approval. The [Run Inspector](docs/user-guide.md#start-and-inspect-analysis) shows the assumptions, evidence and failed checks.
-
-**What gets lost in a wide table?** A survey score and its date might be dozens of columns apart. In one [61-column study](docs/engineering-case-study.md#how-i-handle-wide-tables), the agent reviewed 32 columns, then 29, carrying a short summary forward. Code checks that it covered every column. The model can still miss how two columns relate.
-
-**What does “that chart” mean three turns later?** Chat keeps the conversation. To reuse the underlying files, the analyst [attaches the saved chart](docs/screenshots.md#4-reopen-chat-and-visualization). That extra click makes the choice explicit.
-
-## Current status
-
-| Area | What I’ve checked and what’s still open |
-| --- | --- |
-| Evaluation | In the [second trial on ten familiar studies](docs/engineering-case-study.md#what-the-ten-studies-showed), a separate calculation reproduced all nine published results. One estimate was withheld. Scientific review still found problems in two designs. I need fresh studies to judge how well this generalizes. |
-| Observability | The app saves decisions, checks and failures. LangSmith tracing is optional. Following every model call across a run still takes [extra instrumentation](docs/engineering-case-study.md#what-i-can-see-in-a-run). |
-| Deployment | The prototype runs locally. Cloud deployment and gVisor isolation remain unverified. |
-
-## Try it locally
-
-Follow [local setup](docs/operations.md#configure-the-local-installation) and [start the development processes](docs/operations.md#start-development-processes). You can upload the [sample CSV](examples/sample.csv) and inspect it without a model. Full analysis requires Vertex AI, a background worker and an enforcing Docker sandbox. Check the [execution settings](docs/operations.md#configuration-reference) and [data sent to external services](docs/security.md#external-data-transfer) before using private data.
-
-[User guide](docs/user-guide.md) · [System architecture](docs/architecture.md) · [Verification](docs/verification.md) · [All documentation](docs/README.md)
+The app runs locally. You can upload and reopen a CSV without a model. Full analysis needs Vertex AI, a worker and an enforcing Docker sandbox. Cloud deployment remains unverified.

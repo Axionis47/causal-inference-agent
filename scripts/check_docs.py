@@ -1,45 +1,21 @@
-"""Check manual links and source coverage without a database or provider call.
-
-This checks documentation structure, not the results of application verification.
-"""
+"""Check documentation links, generated API schema and database coverage offline."""
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT_MANUAL = (
-    "README.md",
-    "docs/README.md",
-    "docs/application.md",
-    "docs/engineering-case-study.md",
-    "docs/engineering-decisions.md",
-    "docs/user-guide.md",
-    "docs/architecture.md",
-    "docs/component-contracts.md",
-    "docs/data-model.md",
-    "docs/context-slice.md",
-    "docs/chat-slice.md",
-    "docs/analysis-run-evidence.md",
-    "docs/experiment-capability.md",
-    "docs/experiment-design-handoff.md",
-    "docs/experiment-live-results.md",
-    "docs/api-reference.md",
-    "docs/operations.md",
-    "docs/security.md",
-    "docs/verification.md",
-    "docs/glossary.md",
-    "docs/tech-stack.md",
-    "docs/screenshots.md",
-)
 
 
 def prose(text: str) -> str:
     """Exclude fenced examples from link and heading checks."""
-    return re.sub(r"^```[^\n]*\n.*?^```\s*$", "", text, flags=re.M | re.S)
+    return re.sub(
+        r"^```[^\n]*\n.*?^```[ \t]*$", lambda match: "\n" * match[0].count("\n"), text, flags=re.M | re.S
+    )
 
 
 def anchors(text: str) -> set[str]:
@@ -56,62 +32,55 @@ def anchors(text: str) -> set[str]:
 def main() -> int:
     failures: list[str] = []
     documents = [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
-    link_count = 0
     for document in documents:
         text = document.read_text()
+        if "\u2014" in text:
+            failures.append(f"{document.relative_to(ROOT)}: em dash in documentation")
         for match in re.finditer(r"\[[^\]\n]*\]\(([^)\n]+)\)", prose(text)):
             address = match[1].strip().strip("<>")
             parsed = urlsplit(address)
             if parsed.scheme or parsed.netloc:
                 continue
             target = (document.parent / unquote(parsed.path)).resolve() if parsed.path else document
-            line = text[:match.start()].count("\n") + 1
+            line = text[: match.start()].count("\n") + 1
             label = f"{document.relative_to(ROOT)}:{line}"
-            link_count += 1
             if not target.exists():
                 failures.append(f"{label}: missing local target {address}")
             elif parsed.fragment and target.suffix == ".md":
                 if unquote(parsed.fragment) not in anchors(target.read_text()):
                     failures.append(f"{label}: missing heading {address}")
 
-    for name in CURRENT_MANUAL:
-        document = ROOT / name
-        if not document.exists():
-            failures.append(f"Missing current-manual document: {name}")
-        elif "\u2014" in document.read_text():
-            failures.append(f"{name}: em dash in current manual")
-
     # Import contracts only. OpenAPI generation does not connect to PostgreSQL.
     sys.path.insert(0, str(ROOT))
+    from alembic.script import ScriptDirectory
+
     from backend.main import app
     from backend.models import Base
 
-    expected_operations = {
-        (method.upper(), path)
-        for path, methods in app.openapi()["paths"].items()
-        for method in methods
-        if method in {"get", "post", "put", "patch", "delete"}
-    }
-    api_text = (ROOT / "docs/api-reference.md").read_text()
-    listed_operations = set(re.findall(r"\| `(GET|POST|PUT|PATCH|DELETE)` \| `([^`]+)` \|", api_text))
-    for method, path in sorted(expected_operations - listed_operations):
-        failures.append(f"API operation missing from manual: {method} {path}")
-    for method, path in sorted(listed_operations - expected_operations):
-        failures.append(f"Stale API operation in manual: {method} {path}")
+    schema = ROOT / "web/openapi.json"
+    if not schema.is_file() or json.loads(schema.read_text()) != app.openapi():
+        failures.append("Refresh web/openapi.json with uv run python -m backend.cli openapi")
 
-    data_text = (ROOT / "docs/data-model.md").read_text()
-    for table in Base.metadata.tables:
-        if f"| `{table}` |" not in data_text:
-            failures.append(f"Domain table missing from manual: {table}")
+    reference = ROOT / "docs/data-model.md"
+    if reference.is_file():
+        tables, _, ledger = reference.read_text().partition("## Migration ledger")
+        revisions = ScriptDirectory(str(ROOT / "migrations")).walk_revisions()
+        for label, section, expected in (
+            ("table", tables, set(Base.metadata.tables)),
+            ("revision", ledger, {rev.revision for rev in revisions}),
+        ):
+            listed = set(re.findall(r"^\| `([^`]+)` \|", section, re.M))
+            for name in sorted(expected - listed):
+                failures.append(f"Missing {label} in data model: {name}")
+            for name in sorted(listed - expected):
+                failures.append(f"Stale {label} in data model: {name}")
+    else:
+        failures.append("Missing docs/data-model.md")
 
     if failures:
         print("\n".join(failures))
         return 1
-    print(
-        f"Documentation checks passed: {len(documents)} Markdown files, {link_count} local links, "
-        f"{len(expected_operations)} API operations, {len(Base.metadata.tables)} domain tables."
-    )
-    print("Language conformity and technical correctness require separate review.")
+    print("Documentation links, OpenAPI schema, domain tables and migration ledger passed.")
     return 0
 
 
